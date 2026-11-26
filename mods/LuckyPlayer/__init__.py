@@ -1,0 +1,616 @@
+# Lucky Player - Borderlands 2
+# - Cada jefe suelta un arma legendaria (naranja) asegurada, además de su botín normal.
+# - Cada cofre con armas suelta un arma legendaria encima.
+# - Velocidad y salto multiplicados (ajustables).
+# - Jefes opcionales (Viuda Negra, Savage Lee, Doc Mercy...) aparecen siempre.
+# - Experiencia de misiones y general multiplicada (ajustable).
+# - Botón para añadir llaves doradas.
+# MIT License (c) 2026 Angel - ver LICENSE
+from pathlib import Path
+from typing import Any
+
+import unrealsdk
+from mods_base import build_mod, ButtonOption, hook, SliderOption
+from unrealsdk.hooks import Block, Type
+from unrealsdk.unreal import BoundFunction, UObject, WrappedStruct
+
+REGISTRO = Path(__file__).parent / "registro.txt"
+CALIDAD = 1
+BOLSA_ARMAS = "GD_Itempools.WeaponPools.Pool_Weapons_All_06_Legendary"
+
+op_vel = SliderOption("Multiplicador de velocidad", 2.0, 1.0, 3.0, 0.5, is_integer=False)
+op_salto = SliderOption("Multiplicador de salto", 3.0, 1.0, 3.0, 0.5, is_integer=False)
+op_xp = SliderOption("Experiencia recibida por misión", 5.0, 0.1, 5.0, 0.1, is_integer=False,
+                     description="Multiplica la experiencia que da cada misión completada.")
+
+op_xp_general = SliderOption("Multiplicador de experiencia en general", 1, 1, 10, 1,
+                             description="Experiencia de todo lo que no sea misiones: matar, cofres, desafíos...")
+
+op_llaves = SliderOption("Llaves doradas a añadir", 10, 1, 100, 1,
+                         description="Cuántas llaves doradas da el botón de abajo.")
+
+
+FUENTE_LLAVES = 77  # fuente propia: no se mezcla con las de SHiFT (fuente 0) ni las de DLC
+
+
+def _guardar_llaves(pc: UObject) -> None:
+    """Escribe la lista de llaves en el perfil (si no, podrían perderse al cerrar el juego)."""
+    func = pc.GetAllAcquiredGoldenKeyData
+    params = [(f.Name, f.Class.Name) for f in func.func._fields()]
+    args = {n: [] for n, c in params if c == "ArrayProperty"}
+    ret = func(**args)
+    lista = None
+    for v in (ret if isinstance(ret, tuple) else (ret,)):
+        if v is not None and not isinstance(v, (int, float, bool, str)):
+            lista = list(v)
+    if lista is None:
+        raise RuntimeError(f"no pude leer la lista de llaves: {ret!r}")
+    pc.WriteGoldenKeyListToProfile(FullKeyList=lista)
+    log(f"Llaves guardadas en el perfil ({len(lista)} entradas)")
+
+
+def _dar_llaves(_b: Any = None) -> None:
+    cantidad = int(op_llaves.value)
+    for pc in unrealsdk.find_all("WillowPlayerController", exact=False):
+        if pc.Pawn is None:
+            continue
+        try:
+            func = pc.AddGoldenKeysFromSource
+            params = [(f.Name, f.Class.Name) for f in func.func._fields()]
+            enteros = [n for n, c in params if c in ("IntProperty", "ByteProperty") and n != "ReturnValue"]
+            if len(enteros) < 2:
+                log("ERROR llaves: firma inesperada, no se añadió nada", consola=True)
+                return
+            antes = int(pc.GetNumGoldenKeysAvailable())
+            fuente = next((n for n in enteros if "source" in n.lower()), enteros[0])
+            num = next(n for n in enteros if n != fuente)
+            func(**{fuente: FUENTE_LLAVES, num: cantidad})
+            _guardar_llaves(pc)
+            despues = int(pc.GetNumGoldenKeysAvailable())
+            log(f"Llaves doradas: {antes} -> {despues} (+{despues - antes})", consola=True)
+            try:
+                pc.CheckNotifyNewGoldenKeys()
+            except Exception:
+                pass
+        except Exception as e:
+            log(f"ERROR llaves: {e!r}", consola=True)
+        return
+
+
+op_boton_llaves = ButtonOption("Añadir llaves doradas", on_press=_dar_llaves,
+                               description="Añade la cantidad elegida arriba.")
+
+_estado: dict[str, Any] = {"pawn": None, "mision": 0, "generando": False}
+_cofres_hechos: set[str] = set()
+_jefes_hechos: set[str] = set()
+
+
+def log(msg: str, consola: bool = False) -> None:
+    if consola or msg.startswith("ERROR"):
+        print(f"[LuckyPlayer] {msg}")
+    try:
+        with REGISTRO.open("a", encoding="utf-8") as f:
+            f.write(msg + "\n")
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- movimiento
+# Se guarda el valor "natural" que pone el juego (caminar, correr, habilidades de velocidad...)
+# y se multiplica ese. Si el juego cambia la velocidad, se toma el nuevo valor como natural.
+TOPE_NATURAL = {"GroundSpeed": 4.0, "JumpZ": 1.5}  # máximo "normal" respecto al valor de fábrica
+_mov: dict[str, dict[str, float]] = {}  # por pawn: valores naturales y aplicados
+
+
+def _ajustar(pawn: UObject, prop: str, mult: float) -> None:
+    d = _mov.setdefault(pawn._path_name(), {})
+    actual = float(getattr(pawn, prop))
+    if d.get("apl_" + prop) is None or abs(actual - d["apl_" + prop]) > 1:
+        # el juego lo cambió (o es la primera vez); tope de seguridad contra acumulación
+        base = float(getattr(pawn.Class.ClassDefaultObject, prop))
+        tope = base * TOPE_NATURAL[prop] if base > 0 else actual
+        d["nat_" + prop] = min(actual, tope)
+    deseado = d["nat_" + prop] * mult
+    if abs(actual - deseado) > 0.5:
+        setattr(pawn, prop, deseado)
+    d["apl_" + prop] = deseado
+
+
+def _restaurar(pawn: UObject) -> None:
+    """Devuelve los valores reales del personaje (no los de fábrica)."""
+    d = _mov.get(pawn._path_name(), {})
+    for prop in ("GroundSpeed", "JumpZ"):
+        try:
+            if d.get("nat_" + prop) is not None and abs(float(getattr(pawn, prop)) - d["apl_" + prop]) <= 1:
+                setattr(pawn, prop, d["nat_" + prop])
+        except Exception:
+            pass
+
+
+@hook("WillowGame.WillowPlayerController:PlayerTick", Type.POST)
+def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    pawn = obj.Pawn
+    if pawn is None:
+        return
+    try:
+        mapa = obj.WorldInfo.GetMapName(True)
+        if mapa != _estado.get("mapa"):
+            _estado["mapa"] = mapa
+            _estado["ult_guaridas"] = -99
+            _estado["informadas"] = set()
+            _estado["encendidas"] = set()
+            _jefes_hechos.clear()
+            _cofres_hechos.clear()
+            log(f"--- Mapa: {mapa}")
+        ahora = obj.WorldInfo.TimeSeconds
+        ult = _estado.get("ult_guaridas", -99)
+        if ahora < ult or ahora - ult > 3:  # el reloj del mundo vuelve a 0 al recargar
+            _estado["ult_guaridas"] = ahora
+            _activar_guaridas_raras()
+    except Exception as e:
+        log(f"ERROR apariciones: {e!r}")
+    # Solo el personaje: nunca el vehículo (Runner, Technical...)
+    if "Vehicle" in pawn.Class.Name:
+        return
+    try:
+        if pawn is not _estado["pawn"]:
+            if len(_mov) > 50:
+                _mov.clear()
+            _estado["pawn"] = pawn
+        _ajustar(pawn, "GroundSpeed", op_vel.value)
+        _ajustar(pawn, "JumpZ", op_salto.value)
+    except Exception as e:
+        log(f"ERROR movimiento: {e!r}")
+
+
+# ---------------------------------------------------------------- jefes opcionales (raros) al 100 %
+# SOLO jefes opcionales conocidos. Nunca encender guaridas "Unique" genéricas: en la historia hay
+# personajes (p. ej. Roland en el Ep13) con guaridas "Unique" que el guion enciende/apaga.
+RAROS = ("blackqueen", "dukinosmom", "dukino", "bartlesby", "geary", "mcnally", "spycho",
+         "muscles", "sinkhole", "tumbaa", "savagelee", "mrmercy", "badmaw", "unmotivated")
+
+
+def _activar_guaridas_raras() -> None:
+    """Cada jefe de BL2 tiene su guarida ("Unique"). Las de los jefes opcionales vienen apagadas
+    y el mapa las enciende al azar: encendemos las de la lista RAROS (nunca personajes de la historia)."""
+    raros = list(RAROS)
+    # Si un jefe tiene varias guaridas posibles, se encienden todas (decisión del autor: más legendarias).
+    for den in unrealsdk.find_all("PopulationOpportunityDen", exact=False):
+        try:
+            if den.IsEnabled or den.PopulationDef is None:
+                continue
+            ruta = den.PopulationDef._path_name()
+            nombre = ruta.lower().replace("_", "")
+            if "unique" not in nombre or not any(r in nombre for r in raros):
+                continue
+            ya = _estado.setdefault("encendidas", set())
+            clave = den._path_name()
+            if clave in ya:  # una sola vez por visita: si el juego la apaga después, se respeta
+                continue
+            ya.add(clave)
+            den.IsEnabled = True
+            log(f"Guarida encendida: {den._path_name()} ({den.PopulationDef._path_name()})", consola=True)
+        except Exception as e:
+            log(f"ERROR guarida: {e!r}")
+
+
+# ---------------------------------------------------------------- botín
+def _nivel_jugador(defecto: int = 1) -> int:
+    try:
+        for pc in unrealsdk.find_all("WillowPlayerController", exact=False):
+            if pc.Pawn is not None:
+                return int(pc.Pawn.GetExpLevel())
+    except Exception:
+        pass
+    return defecto
+
+
+def _generar_una_vez(bolsa: UObject, contexto: UObject, nivel: int) -> list[UObject]:
+    cdo = unrealsdk.find_class("ItemPool").ClassDefaultObject
+    ret = cdo.SpawnBalancedInventoryFromPool(
+        Definition=bolsa, GameStage=nivel, AwesomeLevel=CALIDAD,
+        ContextSource=contexto, SpawnedInventory=[], OuterPoolChance=1.0)
+    items: list[UObject] = []
+    for v in (ret if isinstance(ret, tuple) else (ret,)):
+        try:
+            items += [x for x in v if isinstance(x, UObject)]
+        except TypeError:
+            pass
+    return items
+
+
+def _naranja_de(ruta: str, contexto: UObject, nivel: int) -> UObject | None:
+    """En BL2 la bolsa de legendarias siempre da naranja."""
+    try:
+        bolsa = unrealsdk.find_object("ItemPoolDefinition", ruta)
+    except Exception:
+        bolsa = None
+    if bolsa is None:
+        log(f"ERROR: no encontré la bolsa {ruta}")
+        return None
+    _estado["generando"] = True
+    try:
+        for _ in range(5):
+            items = _generar_una_vez(bolsa, contexto, nivel)
+            if items:
+                for extra in items[1:]:
+                    extra.Destroy()
+                return items[0]
+    finally:
+        _estado["generando"] = False
+    log(f"ERROR: la bolsa {ruta} no generó nada")
+    return None
+
+
+def _soltar(item: UObject, lugar: UObject, alto: float = 40, hacia_jugador: float = 0) -> None:
+    """Suelta el ítem casi quieto (con 250 rebotaba y se perdía); opcionalmente corrido hacia el jugador."""
+    loc = lugar.Location
+    x, y = loc.X, loc.Y
+    pj = _pawn_jugador() if hacia_jugador else None
+    if pj is not None:
+        dx, dy = pj.Location.X - x, pj.Location.Y - y
+        d = (dx * dx + dy * dy) ** 0.5
+        if d > 1:
+            paso = min(hacia_jugador, d * 0.5)
+            x, y = x + dx / d * paso, y + dy / d * paso
+    item.DropFrom(unrealsdk.make_struct("Vector", X=x, Y=y, Z=loc.Z + alto),
+                  unrealsdk.make_struct("Vector", X=0, Y=0, Z=120))
+
+
+# ---------------------------------------------------------------- jefes
+JEFES = ("knuckledragger", "boombewm", "boom_bewm", "captainflynt", "flynt", "bonehead", "badmaw",
+         "bad_maw", "midgemong", "wilhelm", "bunker", "bnk3r", "handsomejack", "jack_", "warrior", "finalboss",
+         "savagelee", "savage_lee", "madmike", "mad_mike", "mickzaford", "zaford", "hodunk",
+         "jimbo", "domhenry", "henry", "mortar", "smashhead", "smash_head", "doc_mercy", "docmercy",
+         "mobley", "gettle", "laney", "foreman", "assassin", "saturn", "terramorphous", "thresher",
+         "leviathan", "hyperius", "vermivorous", "pyropete", "pyro_pete", "voracidous", "dexiduous",
+         "piston", "haderax", "dragon", "sorcerer", "handsomesorcerer", "blackqueen", "blue",
+         "loot_midget", "rakkman", "chubby", "spycho", "mutant", "scorch", "creeperbadass")
+
+
+def _balance(pawn: UObject) -> str:
+    """Balance del enemigo; si no tiene (el Guerrero), su arquetipo (GD_FinalBoss...)."""
+    try:
+        bal = pawn.BalanceDefinitionState.BalanceDefinition
+        if bal is not None:
+            return bal._path_name()
+    except Exception:
+        pass
+    try:
+        arq = pawn.ObjectArchetype
+        if arq is not None and arq._path_name().startswith("GD_"):
+            return arq._path_name()
+    except Exception:
+        pass
+    return ""
+
+
+def _en_lista_de_jefes(pawn: UObject) -> bool:
+    """Solo mira el balance del enemigo (no el nombre del mapa: "Boss_Cliffs" engañaba)."""
+    plano = _balance(pawn).lower().replace("_", "")
+    return bool(plano) and any(j.replace("_", "") in plano for j in JEFES)
+
+
+def _es_jefe(pawn: UObject) -> bool:
+    ruta = _balance(pawn).lower()
+    if "npc" in ruta:  # aliados/personajes (p. ej. Lilith en la pelea final)
+        return False
+    return ".unique." in ruta or _en_lista_de_jefes(pawn)
+
+
+def _muerte(pawn: UObject) -> None:
+    clave = pawn._path_name()
+    if clave in _jefes_hechos:
+        return
+    if not _es_jefe(pawn):
+        return
+    _jefes_hechos.add(clave)
+    if len(_jefes_hechos) > 500:
+        _jefes_hechos.clear()
+    nivel = _nivel_jugador(int(pawn.GetExpLevel()))
+    arma = _arma_propia_del_jefe(pawn, nivel)
+    if arma is None:
+        if not _en_lista_de_jefes(pawn):
+            return
+        log(f"Jefe {clave}: sin legendaria propia, uso una al azar", consola=True)
+        arma = _naranja_de(BOLSA_ARMAS, pawn, nivel)
+    if arma is not None:
+        lugar = pawn
+        if "finalboss" in _balance(pawn).lower():
+            lugar = _pawn_jugador() or pawn
+        _soltar(arma, lugar)
+        log(f"Jefe {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
+
+
+def _pawn_jugador() -> UObject | None:
+    for pc in unrealsdk.find_all("WillowPlayerController", exact=False):
+        if pc.Pawn is not None:
+            return pc.Pawn
+    return None
+
+
+# ---------------------------------------------------------------- legendaria propia de cada jefe
+def _es_legendaria(bal: UObject) -> bool:
+    ruta = bal._path_name().lower()
+    return "legendary" in ruta and "weap" in ruta
+
+
+def _bolsas_del_jefe(pawn: UObject) -> list[UObject]:
+    """Todas las bolsas de botín que el juego asigna a este jefe."""
+    bolsas: list[UObject] = []
+    origenes = [pawn]
+    try:
+        bal = pawn.BalanceDefinitionState.BalanceDefinition
+        if bal is not None:
+            origenes.append(bal)
+            for pt in getattr(bal, "PlayThroughs", []) or []:
+                for info in getattr(pt, "CustomItemPoolList", []) or []:
+                    if getattr(info, "ItemPool", None) is not None:
+                        bolsas.append(info.ItemPool)
+    except Exception as e:
+        log(f"ERROR leyendo balance del jefe: {e!r}")
+    for o in origenes:
+        for campo in ("ItemPoolList", "DefaultItemPoolList"):
+            try:
+                for info in getattr(o, campo, []) or []:
+                    if getattr(info, "ItemPool", None) is not None:
+                        bolsas.append(info.ItemPool)
+            except Exception:
+                pass
+    return bolsas
+
+
+def _buscar_legendarias(bolsa: UObject, vistas: set[str], hallado: list) -> None:
+    """Recorre la bolsa y sus sub-bolsas: guarda (sub-bolsa, arma) por cada legendaria."""
+    clave = bolsa._path_name()
+    # Las bolsas genéricas (todas las legendarias del juego) no cuentan como "propias".
+    if "weaponpools" in clave.lower() or "legendary" in clave.lower():
+        return
+    if clave in vistas or len(vistas) > 300:
+        return
+    vistas.add(clave)
+    for entrada in getattr(bolsa, "BalancedItems", []) or []:
+        inv = getattr(entrada, "InvBalanceDefinition", None)
+        if inv is not None and _es_legendaria(inv):
+            hallado.append((bolsa, inv))
+        sub = getattr(entrada, "ItmPoolDefinition", None)
+        if sub is not None:
+            _buscar_legendarias(sub, vistas, hallado)
+
+
+# Jefes cuyo botín se reparte por guion (no figura en sus bolsas). Fuente: comunidad BL2.
+FIJAS = {
+    "finalboss": ("SG_Hyperion_5_ConferenceCall", "SG_Torgue_5_Flakker", "Sniper_Maliwan_5_Volcano"),
+}
+
+
+def _arma_fija(pawn: UObject, nivel: int) -> UObject | None:
+    bal = _balance(pawn).lower()
+    nombres = next((v for k, v in FIJAS.items() if k in bal), None)
+    if not nombres:
+        return None
+    try:
+        bolsa = unrealsdk.find_object("ItemPoolDefinition", BOLSA_ARMAS)
+    except Exception:
+        return None
+    _estado["generando"] = True
+    try:
+        for _ in range(400):
+            for it in _generar_una_vez(bolsa, pawn, nivel):
+                ruta = it.DefinitionData.BalanceDefinition._path_name()
+                if any(ruta.endswith(n) for n in nombres):
+                    return it
+                it.Destroy()
+    finally:
+        _estado["generando"] = False
+    log(f"ERROR: no salió ninguna de {nombres}")
+    return None
+
+
+def _arma_propia_del_jefe(pawn: UObject, nivel: int) -> UObject | None:
+    fija = _arma_fija(pawn, nivel)
+    if fija is not None:
+        return fija
+    hallado: list = []
+    vistas: set[str] = set()
+    for b in _bolsas_del_jefe(pawn):
+        _buscar_legendarias(b, vistas, hallado)
+    if not hallado:
+        return None
+    _estado["generando"] = True
+    try:
+        for bolsa, objetivo in hallado:
+            for _ in range(60):
+                for it in _generar_una_vez(bolsa, pawn, nivel):
+                    if it.DefinitionData.BalanceDefinition == objetivo:
+                        return it
+                    it.Destroy()
+        log(f"ERROR: no pude fabricar {[o._path_name() for _, o in hallado]}")
+    finally:
+        _estado["generando"] = False
+    return None
+
+
+@hook("WillowGame.WillowAIPawn:Died", Type.POST)
+def on_died(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    try:
+        _muerte(obj)
+    except Exception as e:
+        log(f"ERROR jefe: {e!r}")
+
+
+@hook("Engine.Pawn:Died", Type.POST)
+def on_died_generico(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    try:
+        if obj.Class.Name != "WillowPlayerPawn" and "Player" not in obj.Class.Name:
+            _muerte(obj)
+    except Exception as e:
+        log(f"ERROR jefe (genérico): {e!r}")
+
+
+@hook("WillowGame.WillowAIPawn:Destroyed", Type.PRE)
+def on_destruido(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    """Algunos jefes (el Guerrero) no pasan por Died: mueren por guion y luego se destruyen."""
+    try:
+        bal = _balance(obj).lower()
+        if not bal or obj._path_name() in _jefes_hechos:
+            return
+        muerto = getattr(obj, "Health", 1) <= 0 or "warrior" in bal or "finalboss" in bal
+        if muerto:
+            _muerte(obj)
+    except Exception as e:
+        log(f"ERROR jefe (destruido): {e!r}")
+
+
+@hook("WillowGame.WillowAIPawn:PlayDying", Type.POST)
+def on_playdying(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    try:
+        _muerte(obj)
+    except Exception as e:
+        log(f"ERROR jefe: {e!r}")
+
+
+# ---------------------------------------------------------------- cofres
+def _cofre_de(pickup: UObject, args: WrappedStruct) -> UObject | None:
+    for f in args._type._fields():
+        v = getattr(args, f.Name, None)
+        if isinstance(v, UObject) and "InteractiveObject" in v.Class.Name:
+            return v
+    base = getattr(pickup, "Base", None)
+    if base is not None and "InteractiveObject" in base.Class.Name:
+        return base
+    return None
+
+
+def _cofre_con_armas(obj: UObject) -> bool:
+    try:
+        ruta = obj.InteractiveObjectDefinition._path_name().lower()
+    except Exception:
+        return False
+    return ("chest" in ruta or "lootable" in ruta or "box" in ruta) and "weap" in ruta
+
+
+@hook("WillowGame.WillowInteractiveObject:UsedBy", Type.POST)
+def on_usar(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    try:
+        if not _cofre_con_armas(obj):
+            return
+        clave = obj._path_name()
+        if clave in _cofres_hechos:
+            return
+        _cofres_hechos.add(clave)
+        arma = _naranja_de(BOLSA_ARMAS, obj, _nivel_jugador())
+        if arma is not None:
+            _soltar(arma, obj, alto=60, hacia_jugador=80)
+            log(f"Cofre (al abrir) {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
+    except Exception as e:
+        log(f"ERROR cofre al abrir: {e!r}")
+
+
+@hook("WillowGame.WillowPickup:AttachPickupToWorldBody", Type.POST)
+def on_attach(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    if _estado["generando"]:
+        return
+    try:
+        inv = getattr(obj, "Inventory", None)
+        if inv is None or "Weapon" not in inv.Class.Name:
+            return
+        cofre = _cofre_de(obj, args)
+        if cofre is None:
+            return
+        clave = cofre._path_name()
+        if clave in _cofres_hechos:
+            return
+        _cofres_hechos.add(clave)
+        nivel = int(inv.ExpLevel) if getattr(inv, "ExpLevel", 0) else _nivel_jugador()
+        arma = _naranja_de(BOLSA_ARMAS, cofre, nivel)
+        if arma is not None:
+            _soltar(arma, cofre, alto=60, hacia_jugador=80)
+            log(f"Cofre {clave}: arma legendaria", consola=True)
+    except Exception as e:
+        log(f"ERROR cofre: {e!r}")
+
+
+# ---------------------------------------------------------------- experiencia de misiones
+@hook("WillowGame.WillowPlayerController:ConditionalGrantRewardsAndCompleteMission", Type.PRE)
+def on_mision_pre(_o: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    _estado["mision"] += 1
+
+
+@hook("WillowGame.WillowPlayerController:ConditionalGrantRewardsAndCompleteMission", Type.POST)
+def on_mision_post(_o: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    _estado["mision"] = max(0, _estado["mision"] - 1)
+
+
+@hook("WillowGame.WillowPlayerController:ExpEarn", Type.PRE)
+def on_exp(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> Any:
+    if _estado.get("dando_xp"):
+        return None
+    es_mision = _estado["mision"] > 0
+    mult = op_xp.value if es_mision else op_xp_general.value
+    if mult == 1:
+        return None
+    try:
+        valores = {f.Name: getattr(args, f.Name) for f in args._type._fields() if f.Name != "ReturnValue"}
+        campo = next(f.Name for f in args._type._fields() if f.Class.Name == "IntProperty")
+        antes = valores[campo]
+        valores[campo] = max(0, int(round(antes * mult)))
+        _estado["dando_xp"] = True
+        try:
+            obj.ExpEarn(**valores)
+        finally:
+            _estado["dando_xp"] = False
+        if es_mision:
+            log(f"Misión: experiencia {antes} -> {valores[campo]} (x{mult})", consola=True)
+        return Block
+    except Exception as e:
+        _estado["dando_xp"] = False
+        log(f"ERROR experiencia: {e!r}")
+        return None
+
+
+@hook("WillowGame.WillowGameInfo:AwardCombatExperience", Type.PRE)
+def on_combate(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> Any:
+    mult = op_xp_general.value
+    if _estado.get("dando_combate") or mult == 1:
+        return None
+    try:
+        campos = [(f.Name, f.Class.Name) for f in args._type._fields() if f.Name != "ReturnValue"]
+        valores = {n: getattr(args, n) for n, _ in campos}
+        cambiado = False
+        for n, c in campos:
+            if c == "IntProperty" and "level" not in n.lower():
+                valores[n] = int(round(valores[n] * mult))
+                cambiado = True
+            elif c == "FloatProperty" and "level" not in n.lower():
+                valores[n] = valores[n] * mult
+                cambiado = True
+        if not cambiado:
+            return None
+        _estado["dando_combate"] = True
+        try:
+            obj.AwardCombatExperience(**valores)
+        finally:
+            _estado["dando_combate"] = False
+        return Block
+    except Exception as e:
+        _estado["dando_combate"] = False
+        log(f"ERROR experiencia combate: {e!r}")
+        return None
+
+
+def _al_desactivar() -> None:
+    p = _estado["pawn"]
+    if p is not None:
+        _restaurar(p)
+    _estado["pawn"] = None
+    _mov.clear()
+
+
+try:
+    if REGISTRO.exists() and REGISTRO.stat().st_size > 2_000_000:
+        REGISTRO.write_text("", encoding="utf-8")
+except Exception:
+    pass
+log("=== Lucky Player cargado 1.0.0")
+build_mod(options=[op_vel, op_salto, op_xp, op_xp_general, op_llaves, op_boton_llaves], on_disable=_al_desactivar)

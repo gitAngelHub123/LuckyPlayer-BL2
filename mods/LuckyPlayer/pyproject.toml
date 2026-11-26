@@ -1,0 +1,10 @@
+[project]
+name = "LuckyPlayer"
+version = "1.0.0"
+description = "Every boss drops its own legendary, optional bosses always spawn, weapon chests give a legendary, plus speed, jump, XP multipliers and golden keys."
+authors = [{ name = "Angel" }]
+license = "MIT"
+
+[tool.sdkmod]
+name = "Lucky Player"
+supported_games = ["BL2"]
