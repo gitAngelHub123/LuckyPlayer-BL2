@@ -134,8 +134,12 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
         return
     try:
         mapa = obj.WorldInfo.GetMapName(True)
-        if mapa != _estado.get("mapa"):
+        # Al salir al menú y volver al MISMO mapa el nombre no cambia, pero el mundo es otro:
+        # se compara también el objeto WorldInfo para reiniciar el estado.
+        mundo = obj.WorldInfo
+        if mapa != _estado.get("mapa") or mundo != _estado.get("mundo"):
             _estado["mapa"] = mapa
+            _estado["mundo"] = mundo
             _estado["ult_guaridas"] = -99
             _estado["informadas"] = set()
             _estado["encendidas"] = set()
@@ -183,12 +187,20 @@ def _activar_guaridas_raras() -> None:
             nombre = ruta.lower().replace("_", "")
             if "unique" not in nombre or not any(r in nombre for r in raros):
                 continue
+            # El mapa vuelve a apagar la guarida al rato (pasó con la Viuda Negra): se re-enciende
+            # mientras el jefe no haya salido todavía en esta visita (NumTotalActors == 0).
+            if int(den.SpawnData.NumTotalActors) > 0:
+                continue
             ya = _estado.setdefault("encendidas", set())
             clave = den._path_name()
-            if clave in ya:  # una sola vez por visita: si el juego la apaga después, se respeta
+            # Función oficial del juego (avisa al sistema de población); si falla, solo la bandera.
+            try:
+                den.SetEnabledStatus(True)
+            except Exception:
+                den.IsEnabled = True
+            if clave in ya:
                 continue
             ya.add(clave)
-            den.IsEnabled = True
             log(f"Guarida encendida: {den._path_name()} ({den.PopulationDef._path_name()})", consola=True)
         except Exception as e:
             log(f"ERROR guarida: {e!r}")
@@ -230,8 +242,14 @@ def _naranja_de(ruta: str, contexto: UObject, nivel: int) -> UObject | None:
         return None
     _estado["generando"] = True
     try:
-        for _ in range(5):
-            items = _generar_una_vez(bolsa, contexto, nivel)
+        # Reintenta muchas veces; si falla, prueba con el jugador como contexto y con nivel 1 o más.
+        intentos = [(contexto, nivel)] * 20
+        jug = _pawn_jugador()
+        if jug is not None:
+            intentos += [(jug, nivel)] * 10
+        intentos += [(contexto, max(1, nivel + d)) for d in (1, 2, 3, 5)] * 3
+        for ctx, niv in intentos:
+            items = _generar_una_vez(bolsa, ctx, niv)
             if items:
                 for extra in items[1:]:
                     extra.Destroy()
@@ -259,7 +277,7 @@ def _soltar(item: UObject, lugar: UObject, alto: float = 40, hacia_jugador: floa
 
 # ---------------------------------------------------------------- jefes
 JEFES = ("knuckledragger", "boombewm", "boom_bewm", "captainflynt", "flynt", "bonehead", "badmaw",
-         "bad_maw", "midgemong", "wilhelm", "bunker", "bnk3r", "handsomejack", "jack_", "warrior", "finalboss",
+         "bad_maw", "midgemong", "wilhelm", "bunker", "bnk3r", "handsomejack", "jack_", "finalboss",
          "savagelee", "savage_lee", "madmike", "mad_mike", "mickzaford", "zaford", "hodunk",
          "jimbo", "domhenry", "henry", "mortar", "smashhead", "smash_head", "doc_mercy", "docmercy",
          "mobley", "gettle", "laney", "foreman", "assassin", "saturn", "terramorphous", "thresher",
@@ -285,6 +303,19 @@ def _balance(pawn: UObject) -> str:
     return ""
 
 
+# Enemigos comunes que coinciden por nombre con la lista (hallados con la auditoría de todos los mapas):
+# esbirros de jefes, torretas, "Chubby", Loot Midgets, threshers/tentáculos y dragones que no son jefes.
+EXCLUIR = ("chubby", "lootmidget", "jimmy", "matchstick", "tentacle", "sorcererbadass", "pawnbalancesorcerer",
+           "foremanturret", "bunkerbossgun", "gyrocopter", "bunkerloader", "jackclone", "jackdeployable",
+           "jackshieldprobe", "jacksbodydouble", "jackfight", "laneydwarf", "rakkmanbadass", "rakkmandrone",
+           "zafordgrunt", "hodunkgrunt", "sewerpipe", "flyingonly", "groundonly", "freewilly", "pawnbalancethresher")
+
+
+def _excluido(pawn: UObject) -> bool:
+    plano = _balance(pawn).lower().replace("_", "").replace("-", "")
+    return any(x in plano for x in EXCLUIR)
+
+
 def _en_lista_de_jefes(pawn: UObject) -> bool:
     """Solo mira el balance del enemigo (no el nombre del mapa: "Boss_Cliffs" engañaba)."""
     plano = _balance(pawn).lower().replace("_", "")
@@ -293,7 +324,7 @@ def _en_lista_de_jefes(pawn: UObject) -> bool:
 
 def _es_jefe(pawn: UObject) -> bool:
     ruta = _balance(pawn).lower()
-    if "npc" in ruta:  # aliados/personajes (p. ej. Lilith en la pelea final)
+    if "npc" in ruta or _excluido(pawn):  # aliados/personajes (p. ej. Lilith) y enemigos comunes
         return False
     return ".unique." in ruta or _en_lista_de_jefes(pawn)
 
@@ -312,12 +343,11 @@ def _muerte(pawn: UObject) -> None:
     if arma is None:
         if not _en_lista_de_jefes(pawn):
             return
-        log(f"Jefe {clave}: sin legendaria propia, uso una al azar", consola=True)
+        log(f"Jefe {clave} ({_balance(pawn)}): sin legendaria propia, uso una al azar", consola=True)
         arma = _naranja_de(BOLSA_ARMAS, pawn, nivel)
     if arma is not None:
-        lugar = pawn
-        if "finalboss" in _balance(pawn).lower():
-            lugar = _pawn_jugador() or pawn
+        # Siempre junto al jugador: donde muere el jefe puede quedar tapada o caer por un borde.
+        lugar = _pawn_jugador() or pawn
         _soltar(arma, lugar)
         log(f"Jefe {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
 
@@ -455,7 +485,7 @@ def on_destruido(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) ->
         bal = _balance(obj).lower()
         if not bal or obj._path_name() in _jefes_hechos:
             return
-        muerto = getattr(obj, "Health", 1) <= 0 or "warrior" in bal or "finalboss" in bal
+        muerto = getattr(obj, "Health", 1) <= 0 or "finalboss" in bal
         if muerto:
             _muerte(obj)
     except Exception as e:
@@ -612,5 +642,5 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.0.0")
+log("=== Lucky Player cargado 1.0.1")
 build_mod(options=[op_vel, op_salto, op_xp, op_xp_general, op_llaves, op_boton_llaves], on_disable=_al_desactivar)

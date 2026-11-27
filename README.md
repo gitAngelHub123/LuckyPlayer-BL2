@@ -38,6 +38,13 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 - Golden keys are saved in your profile, so all your characters can use them.
 - Uninstall: delete `LuckyPlayer.sdkmod`. The mod does not modify your save by itself, but anything you picked up stays in it.
 
+### Changelog
+**1.0.1**
+- Boss legendaries now drop right next to the player (they could land behind rocks or off a ledge).
+- Optional bosses: their spawn is re-enabled if the map turns it off, and quitting to the main menu and loading the same map now resets them (farming works every time).
+- Common enemies are no longer treated as bosses (Spiderant Warriors, "Chubby" enemies, Loot Midgets, threshers/tentacles, Jack's clones and turrets, Bunker loaders, Laney's dwarves, regular dragons...). Bosses drop exactly one extra legendary.
+- More retries when a legendary fails to generate.
+
 ---
 
 ## Español
@@ -71,6 +78,13 @@ Si los clics del mouse dejan de funcionar en los menús, pon el modo de pantalla
 - Recomendado para jugar sin conexión / un jugador.
 - Las llaves doradas se guardan en tu perfil, así que las pueden usar todos tus personajes.
 - Desinstalar: borra `LuckyPlayer.sdkmod`. El mod no modifica tu partida por sí mismo, pero lo que recojas se queda en ella.
+
+### Cambios
+**1.0.1**
+- La legendaria de los jefes ahora cae junto al jugador (podía quedar detrás de rocas o caer por un borde).
+- Jefes opcionales: se reactiva su aparición si el mapa la apaga, y salir al menú y volver al mismo mapa los reinicia (farmear funciona siempre).
+- Los enemigos comunes ya no cuentan como jefes (arañas guerreras, enemigos "Chubby", Loot Midgets, threshers/tentáculos, clones y torretas de Jack, loaders del Bunker, enanos de Laney, dragones normales...). Cada jefe suelta exactamente una legendaria extra.
+- Más reintentos si una legendaria no se genera.
 
 ---
 

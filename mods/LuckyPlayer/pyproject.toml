@@ -1,6 +1,6 @@
 [project]
 name = "LuckyPlayer"
-version = "1.0.0"
+version = "1.0.1"
 description = "Every boss drops its own legendary, optional bosses always spawn, weapon chests give a legendary, plus speed, jump, XP multipliers and golden keys."
 authors = [{ name = "Angel" }]
 license = "MIT"
