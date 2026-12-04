@@ -2,9 +2,9 @@
 
 Borderlands 2 mod (willow2 Python SDK).
 
-- Every boss drops its own legendary weapon (or a random legendary if it has none), on top of its normal loot.
+- Every boss drops ALL its own unique loot (weapons, shields, grenades, class mods, relics) in one kill, read from the game's loot pools (or a random legendary if it has none).
 - Optional bosses (Black Queen, Savage Lee, Doc Mercy, McNally, Geary...) always spawn.
-- Every chest that contains weapons drops a legendary weapon on top of it.
+- Every feature has its own On/Off switch (Off = not touched at all).
 - Movement speed multiplier (1x-3x, default 2x).
 - Jump height multiplier (1x-3x, default 3x).
 - XP from missions multiplier (0.1x-5x, default 5x).

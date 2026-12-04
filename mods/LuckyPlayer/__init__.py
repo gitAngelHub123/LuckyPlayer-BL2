@@ -1,6 +1,7 @@
 # Lucky Player - Borderlands 2
-# - Cada jefe suelta un arma legendaria (naranja) asegurada, además de su botín normal.
-# - Cada cofre con armas suelta un arma legendaria encima.
+# - Cada jefe suelta TODO su botín único (legendarias, escudos, class mods...) además de su botín normal.
+#   Lee las bolsas del juego en vivo: si otro mod (p. ej. UCP) añade objetos a un jefe, también los suelta.
+# - Cada función se puede apagar por separado; apagada, el mod no toca nada de esa parte.
 # - Velocidad y salto multiplicados (ajustables).
 # - Jefes opcionales (Viuda Negra, Savage Lee, Doc Mercy...) aparecen siempre.
 # - Experiencia de misiones y general multiplicada (ajustable).
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import unrealsdk
-from mods_base import build_mod, ButtonOption, hook, SliderOption
+from mods_base import build_mod, BoolOption, ButtonOption, hook, SliderOption
 from unrealsdk.hooks import Block, Type
 from unrealsdk.unreal import BoundFunction, UObject, WrappedStruct
 
@@ -18,6 +19,15 @@ REGISTRO = Path(__file__).parent / "registro.txt"
 CALIDAD = 1
 BOLSA_ARMAS = "GD_Itempools.WeaponPools.Pool_Weapons_All_06_Legendary"
 
+op_on_jefes = BoolOption("Jefes: soltar su botín único", True,
+                         description="Cada jefe suelta todo su botín propio asegurado (o una legendaria al azar si no tiene).")
+op_on_raros = BoolOption("Jefes opcionales: aparecer siempre", True,
+                         description="La Viuda Negra, Savage Lee, Doc Mercy, McNally... aparecen siempre.")
+op_on_vel = BoolOption("Activar velocidad", True, description="Apagado: el mod no toca la velocidad.")
+op_on_salto = BoolOption("Activar salto", True, description="Apagado: el mod no toca el salto.")
+op_on_xp = BoolOption("Activar experiencia de misiones", True, description="Apagado: el mod no toca la XP de misiones.")
+op_on_xp_general = BoolOption("Activar experiencia general", True, description="Apagado: el mod no toca el resto de la XP.")
+op_on_llaves = BoolOption("Activar llaves doradas", True, description="Apagado: el botón de llaves no hace nada.")
 op_vel = SliderOption("Multiplicador de velocidad", 2.0, 1.0, 3.0, 0.5, is_integer=False)
 op_salto = SliderOption("Multiplicador de salto", 3.0, 1.0, 3.0, 0.5, is_integer=False)
 op_xp = SliderOption("Experiencia recibida por misión", 5.0, 0.1, 5.0, 0.1, is_integer=False,
@@ -50,6 +60,9 @@ def _guardar_llaves(pc: UObject) -> None:
 
 
 def _dar_llaves(_b: Any = None) -> None:
+    if not op_on_llaves.value:
+        log("Llaves doradas desactivadas en las opciones", consola=True)
+        return
     cantidad = int(op_llaves.value)
     for pc in unrealsdk.find_all("WillowPlayerController", exact=False):
         if pc.Pawn is None:
@@ -81,7 +94,6 @@ op_boton_llaves = ButtonOption("Añadir llaves doradas", on_press=_dar_llaves,
                                description="Añade la cantidad elegida arriba.")
 
 _estado: dict[str, Any] = {"pawn": None, "mision": 0, "generando": False}
-_cofres_hechos: set[str] = set()
 _jefes_hechos: set[str] = set()
 
 
@@ -116,12 +128,25 @@ def _ajustar(pawn: UObject, prop: str, mult: float) -> None:
     d["apl_" + prop] = deseado
 
 
+def _soltar_prop(pawn: UObject, prop: str) -> None:
+    """Devuelve una sola vez el valor natural de prop y deja de controlarlo."""
+    d = _mov.get(pawn._path_name())
+    if not d or d.get("apl_" + prop) is None:
+        return
+    try:
+        if abs(float(getattr(pawn, prop)) - d["apl_" + prop]) <= 1:
+            setattr(pawn, prop, d["nat_" + prop])
+    except Exception:
+        pass
+    d["apl_" + prop] = None
+
+
 def _restaurar(pawn: UObject) -> None:
     """Devuelve los valores reales del personaje (no los de fábrica)."""
     d = _mov.get(pawn._path_name(), {})
     for prop in ("GroundSpeed", "JumpZ"):
         try:
-            if d.get("nat_" + prop) is not None and abs(float(getattr(pawn, prop)) - d["apl_" + prop]) <= 1:
+            if d.get("apl_" + prop) is not None and d.get("nat_" + prop) is not None and abs(float(getattr(pawn, prop)) - d["apl_" + prop]) <= 1:
                 setattr(pawn, prop, d["nat_" + prop])
         except Exception:
             pass
@@ -144,11 +169,13 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
             _estado["informadas"] = set()
             _estado["encendidas"] = set()
             _jefes_hechos.clear()
-            _cofres_hechos.clear()
             log(f"--- Mapa: {mapa}")
         ahora = obj.WorldInfo.TimeSeconds
         ult = _estado.get("ult_guaridas", -99)
-        if ahora < ult or ahora - ult > 3:  # el reloj del mundo vuelve a 0 al recargar
+        if op_on_jefes.value and (ahora < _estado.get("ult_guion", -99) or ahora - _estado.get("ult_guion", -99) > 1):
+            _estado["ult_guion"] = ahora
+            _vigilar_jefes_guion()
+        if op_on_raros.value and (ahora < ult or ahora - ult > 3):  # el reloj vuelve a 0 al recargar
             _estado["ult_guaridas"] = ahora
             _activar_guaridas_raras()
     except Exception as e:
@@ -161,8 +188,13 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
             if len(_mov) > 50:
                 _mov.clear()
             _estado["pawn"] = pawn
-        _ajustar(pawn, "GroundSpeed", op_vel.value)
-        _ajustar(pawn, "JumpZ", op_salto.value)
+        # Apagado = no se toca: se devuelve una vez el valor natural y después nada.
+        for prop, on, mult in (("GroundSpeed", op_on_vel.value, op_vel.value),
+                               ("JumpZ", op_on_salto.value, op_salto.value)):
+            if on:
+                _ajustar(pawn, prop, mult)
+            else:
+                _soltar_prop(pawn, prop)
     except Exception as e:
         log(f"ERROR movimiento: {e!r}")
 
@@ -281,7 +313,7 @@ JEFES = ("knuckledragger", "boombewm", "boom_bewm", "captainflynt", "flynt", "bo
          "savagelee", "savage_lee", "madmike", "mad_mike", "mickzaford", "zaford", "hodunk",
          "jimbo", "domhenry", "henry", "mortar", "smashhead", "smash_head", "doc_mercy", "docmercy",
          "mobley", "gettle", "laney", "foreman", "assassin", "saturn", "terramorphous", "thresher",
-         "leviathan", "hyperius", "vermivorous", "pyropete", "pyro_pete", "voracidous", "dexiduous",
+         "leviathan", "thresherraid", "hyperius", "vermivorous", "pyropete", "pyro_pete", "voracidous", "dexiduous",
          "piston", "haderax", "dragon", "sorcerer", "handsomesorcerer", "blackqueen", "blue",
          "loot_midget", "rakkman", "chubby", "spycho", "mutant", "scorch", "creeperbadass")
 
@@ -313,6 +345,10 @@ EXCLUIR = ("chubby", "lootmidget", "jimmy", "matchstick", "tentacle", "sorcererb
 
 def _excluido(pawn: UObject) -> bool:
     plano = _balance(pawn).lower().replace("_", "").replace("-", "")
+    if "tentacle" in plano:  # tentáculos de Terramorphous (PawnBalance_TentacleRaid*): no son jefes
+        return True
+    if "raid" in plano:  # jefes de raid (Terramorphous = PawnBalance_ThresherRaid): nunca excluidos
+        return False
     return any(x in plano for x in EXCLUIR)
 
 
@@ -333,23 +369,24 @@ def _muerte(pawn: UObject) -> None:
     clave = pawn._path_name()
     if clave in _jefes_hechos:
         return
-    if not _es_jefe(pawn):
+    if not op_on_jefes.value or not _es_jefe(pawn):
         return
     _jefes_hechos.add(clave)
+    log(f"Jefe detectado: {clave} ({_balance(pawn)})")
     if len(_jefes_hechos) > 500:
         _jefes_hechos.clear()
     nivel = _nivel_jugador(int(pawn.GetExpLevel()))
-    arma = _arma_propia_del_jefe(pawn, nivel)
-    if arma is None:
-        if not _en_lista_de_jefes(pawn):
-            return
-        log(f"Jefe {clave} ({_balance(pawn)}): sin legendaria propia, uso una al azar", consola=True)
+    botin = _botin_propio_del_jefe(pawn, nivel)
+    if not botin:
+        # Todo jefe suelta algo: si no tiene botín único propio (o no se pudo fabricar), una legendaria al azar.
+        log(f"Jefe {clave} ({_balance(pawn)}): sin botín único propio, uso una legendaria al azar", consola=True)
         arma = _naranja_de(BOLSA_ARMAS, pawn, nivel)
-    if arma is not None:
-        # Siempre junto al jugador: donde muere el jefe puede quedar tapada o caer por un borde.
-        lugar = _pawn_jugador() or pawn
-        _soltar(arma, lugar)
-        log(f"Jefe {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
+        botin = [arma] if arma is not None else []
+    # Siempre junto al jugador: donde muere el jefe puede quedar tapado o caer por un borde.
+    lugar = _pawn_jugador() or pawn
+    for i, it in enumerate(botin):
+        _soltar(it, lugar, alto=40 + 25 * i)
+        log(f"Jefe {clave}: {it.DefinitionData.BalanceDefinition}", consola=True)
 
 
 def _pawn_jugador() -> UObject | None:
@@ -360,14 +397,73 @@ def _pawn_jugador() -> UObject | None:
 
 
 # ---------------------------------------------------------------- legendaria propia de cada jefe
-def _es_legendaria(bal: UObject) -> bool:
+# Lo que no es "equipo" (munición, dinero, vida, eridio, cristales seraph) no se cuenta como botín del jefe.
+NO_EQUIPO = ("ammo", "money", "cash", "health", "eridium", "currency", "seraphcrystal", "torguetoken",
+             "moonstone", "pickup_", "buckup", "buffdrink",
+             "_skin_", "_head_", "skins.", "heads.", "customization")  # aspectos y cabezas: no son equipo
+
+
+def _es_unico(bal: UObject) -> bool:
+    """En las bolsas PROPIAS del jefe todo el equipo es suyo: armas, escudos, granadas, class mods, reliquias."""
     ruta = bal._path_name().lower()
-    return "legendary" in ruta and "weap" in ruta
+    return not any(n in ruta for n in NO_EQUIPO)
+
+
+# Jefes por guion: su botín no está asignado al jefe, sino en bolsas que usa el guion de su muerte.
+# Se buscan entre TODAS las bolsas cargadas del juego por estas palabras.
+BUSCAR_BOLSAS = {
+    "hyperionbunkerboss": ("bunker",),
+    "finalboss": ("finalboss", "warrior"),
+}
+
+
+# Palabras que no identifican a un jefe concreto (se ignoran al sacar las claves del nombre).
+NO_CLAVE = {"pawnbalance", "pawn", "balance", "boss", "unique", "raid", "the", "badass", "super", "ultimate",
+            "hyperion", "bandit", "nomad", "psycho", "goliath", "marauder", "midget", "population", "character",
+            "enemy", "final", "mini", "elite", "chief", "captain", "general", "loot", "orchid", "iris", "sage",
+            "dlc", "tulip", "lilac", "gladiolus", "aster", "hector", "fire", "ice", "shock", "slag", "corrosive",
+            "primal", "beast", "skag", "rakk", "spiderant", "stalker", "varkid", "loader", "surveyor", "bullymong",
+            "crystalisk", "creeper", "yeti", "dragon", "knight", "orc", "golem", "spider", "wyvern", "treant"}
+
+
+def _claves_del_jefe(pawn: UObject) -> tuple[str, ...]:
+    """Del nombre interno del jefe (PawnBalance_HyperionBunkerBoss) saca palabras clave ("bunker")."""
+    import re
+    bal = _balance(pawn)
+    for k, v in BUSCAR_BOLSAS.items():
+        if k in bal.lower():
+            return v
+    ultimo = bal.split(".")[-1]
+    trozos = []
+    for t in re.split(r"[_\-\d]+", ultimo):
+        trozos += re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", t)
+    return tuple(dict.fromkeys(t.lower() for t in trozos if len(t) >= 4 and t.lower() not in NO_CLAVE))
+
+
+def _bolsas_por_nombre(pawn: UObject) -> list[UObject]:
+    """Bolsas de botín de jefes/guiones ("Runnables") cuyo nombre contiene una clave del jefe."""
+    claves = _claves_del_jefe(pawn)
+    if not claves:
+        return []
+    halladas = []
+    for b in unrealsdk.find_all("ItemPoolDefinition", exact=False):
+        try:
+            ruta = b._path_name()
+            r = ruta.lower()
+            if r.startswith("default__") or ".runnables." not in r:
+                continue
+            if not any(c in r.split(".")[-1] for c in claves):
+                continue
+            halladas.append(b)
+        except Exception:
+            pass
+    log(f"Bolsas del juego para {_balance(pawn)} (claves {claves}): {[b._path_name() for b in halladas]}")
+    return halladas
 
 
 def _bolsas_del_jefe(pawn: UObject) -> list[UObject]:
-    """Todas las bolsas de botín que el juego asigna a este jefe."""
-    bolsas: list[UObject] = []
+    """Todas las bolsas de botín que el juego asigna a este jefe (y, si muere por guion, las de su guion)."""
+    bolsas: list[UObject] = list(_bolsas_por_nombre(pawn))
     origenes = [pawn]
     try:
         bal = pawn.BalanceDefinitionState.BalanceDefinition
@@ -390,75 +486,136 @@ def _bolsas_del_jefe(pawn: UObject) -> list[UObject]:
     return bolsas
 
 
-def _buscar_legendarias(bolsa: UObject, vistas: set[str], hallado: list) -> None:
-    """Recorre la bolsa y sus sub-bolsas: guarda (sub-bolsa, arma) por cada legendaria."""
+GENERICAS = ("weaponpools", "pool_weapons_all", "shieldpools", "grenademodpools", "classmodpools",
+             "artifactpools", "ammodroppools", "ammopools", "moneypools", "healthpools", "eridiumpools",
+             "lootablepools", "enemyuse", "itempools.pool_", "gemstone")
+
+
+def _generica(ruta: str) -> bool:
+    """Bolsas que valen para todo el juego (todas las armas, todas las legendarias...): no son botín propio."""
+    r = ruta.lower()
+    # OJO: muchas bolsas propias de jefes viven en GD_Itempools.Runnables (no son genéricas).
+    return any(g in r for g in GENERICAS)
+
+
+def _buscar_unicos(bolsa: UObject, vistas: set[str], hallado: list, genericas: list) -> None:
+    """Recorre la bolsa y sus sub-bolsas: guarda (sub-bolsa, objeto) por cada objeto único.
+    Las sub-bolsas genéricas de rareza alta (p. ej. class mod legendario) se guardan para sacar una pieza."""
     clave = bolsa._path_name()
-    # Las bolsas genéricas (todas las legendarias del juego) no cuentan como "propias".
-    if "weaponpools" in clave.lower() or "legendary" in clave.lower():
-        return
-    if clave in vistas or len(vistas) > 300:
+    if clave in vistas or len(vistas) > 400:
         return
     vistas.add(clave)
+    if _generica(clave):
+        r = clave.lower()
+        # Sub-bolsas genéricas de rareza alta que el jefe tiene asignadas (class mod / escudo / granada
+        # legendaria...): se saca una pieza de cada una. Las de armas al azar no, ya hay armas propias.
+        if any(k in r for k in ("legendary", "_06_", "_05_", "seraph", "pearl")) and "weap" not in r:
+            genericas.append(bolsa)
+        return
     for entrada in getattr(bolsa, "BalancedItems", []) or []:
         inv = getattr(entrada, "InvBalanceDefinition", None)
-        if inv is not None and _es_legendaria(inv):
+        if inv is not None and _es_unico(inv):
             hallado.append((bolsa, inv))
         sub = getattr(entrada, "ItmPoolDefinition", None)
         if sub is not None:
-            _buscar_legendarias(sub, vistas, hallado)
+            _buscar_unicos(sub, vistas, hallado, genericas)
 
 
-# Jefes cuyo botín se reparte por guion (no figura en sus bolsas). Fuente: comunidad BL2.
+# Jefes cuyo botín se reparte por guion (sus bolsas vienen vacías). Fuente: comunidad BL2.
+# Cada entrada: (bolsas candidatas, trozos del nombre del objeto). Se suelta UNA pieza de cada objeto.
+BOLSAS_ESCUDOS = ("GD_Itempools.ShieldPools.Pool_Shields_All_06_Legendary",
+                  "GD_Itempools.ShieldPools.Pool_Shields_All_05_Legendary",
+                  "GD_Itempools.ShieldPools.Pool_Shields_Standard_06_Legendary")
 FIJAS = {
-    "finalboss": ("SG_Hyperion_5_ConferenceCall", "SG_Torgue_5_Flakker", "Sniper_Maliwan_5_Volcano"),
+    "finalboss": [((BOLSA_ARMAS,), ("SG_Hyperion_5_ConferenceCall", "SG_Torgue_5_Flakker", "Sniper_Maliwan_5_Volcano"))],
+    "hyperionbunkerboss": [((BOLSA_ARMAS,), ("SMG_Hyperion_5_Bitch",)),
+                           (BOLSAS_ESCUDOS, ("sham",))],
 }
 
 
-def _arma_fija(pawn: UObject, nivel: int) -> UObject | None:
-    bal = _balance(pawn).lower()
-    nombres = next((v for k, v in FIJAS.items() if k in bal), None)
-    if not nombres:
-        return None
-    try:
-        bolsa = unrealsdk.find_object("ItemPoolDefinition", BOLSA_ARMAS)
-    except Exception:
-        return None
-    _estado["generando"] = True
-    try:
+def _fabricar_por_nombre(rutas: tuple, trozos: tuple, pawn: UObject, nivel: int) -> UObject | None:
+    for ruta in rutas:
+        try:
+            bolsa = unrealsdk.find_object("ItemPoolDefinition", ruta)
+        except Exception:
+            bolsa = None
+        if bolsa is None:
+            continue
         for _ in range(400):
             for it in _generar_una_vez(bolsa, pawn, nivel):
-                ruta = it.DefinitionData.BalanceDefinition._path_name()
-                if any(ruta.endswith(n) for n in nombres):
+                nombre = it.DefinitionData.BalanceDefinition._path_name().lower()
+                if any(t.lower() in nombre for t in trozos):
                     return it
                 it.Destroy()
-    finally:
-        _estado["generando"] = False
-    log(f"ERROR: no salió ninguna de {nombres}")
+    log(f"ERROR: no salió ninguna de {trozos} en {rutas}")
     return None
 
 
-def _arma_propia_del_jefe(pawn: UObject, nivel: int) -> UObject | None:
-    fija = _arma_fija(pawn, nivel)
-    if fija is not None:
-        return fija
-    hallado: list = []
-    vistas: set[str] = set()
-    for b in _bolsas_del_jefe(pawn):
-        _buscar_legendarias(b, vistas, hallado)
-    if not hallado:
-        return None
+def _botin_fijo(pawn: UObject, nivel: int) -> list[UObject]:
+    bal = _balance(pawn).lower()
+    lista = next((v for k, v in FIJAS.items() if k in bal), None)
+    if not lista:
+        return []
+    botin: list[UObject] = []
     _estado["generando"] = True
     try:
-        for bolsa, objetivo in hallado:
-            for _ in range(60):
-                for it in _generar_una_vez(bolsa, pawn, nivel):
-                    if it.DefinitionData.BalanceDefinition == objetivo:
-                        return it
-                    it.Destroy()
-        log(f"ERROR: no pude fabricar {[o._path_name() for _, o in hallado]}")
+        for rutas, trozos in lista:
+            if rutas == (BOLSA_ARMAS,) and len(trozos) > 1 and "finalboss" in bal:
+                # El Guerrero: una de sus tres armas (como antes)
+                it = _fabricar_por_nombre(rutas, trozos, pawn, nivel)
+                if it is not None:
+                    botin.append(it)
+                continue
+            for t in trozos:
+                it = _fabricar_por_nombre(rutas, (t,), pawn, nivel)
+                if it is not None:
+                    botin.append(it)
     finally:
         _estado["generando"] = False
+    return botin
+
+
+def _fabricar(bolsa: UObject, objetivo: UObject, pawn: UObject, nivel: int, intentos: int = 150) -> UObject | None:
+    for _ in range(intentos):
+        for it in _generar_una_vez(bolsa, pawn, nivel):
+            if it.DefinitionData.BalanceDefinition == objetivo:
+                return it
+            it.Destroy()
     return None
+
+
+def _botin_propio_del_jefe(pawn: UObject, nivel: int) -> list[UObject]:
+    """Una pieza de CADA objeto único del jefe (Terramorphous: escudos, class mod, Pitchfork...)."""
+    hallado: list = []
+    genericas: list = []
+    vistas: set[str] = set()
+    for b in _bolsas_del_jefe(pawn):
+        _buscar_unicos(b, vistas, hallado, genericas)
+    botin: list[UObject] = []
+    _estado["generando"] = True
+    try:
+        hechos: set[str] = set()
+        for bolsa, objetivo in hallado:
+            ruta = objetivo._path_name()
+            if ruta in hechos or len(hechos) >= 20:  # tope de seguridad
+                continue
+            hechos.add(ruta)
+            it = _fabricar(bolsa, objetivo, pawn, nivel)
+            if it is not None:
+                botin.append(it)
+            else:
+                log(f"ERROR: no pude fabricar {ruta}")
+        for g in genericas[:6]:
+            items = _generar_una_vez(g, pawn, nivel)
+            if items:
+                botin.append(items[0])
+                for extra in items[1:]:
+                    extra.Destroy()
+    finally:
+        _estado["generando"] = False
+    if not botin:  # bolsas vacías o sin equipo: lista fija conocida (comunidad)
+        botin = _botin_fijo(pawn, nivel)
+    return botin
 
 
 @hook("WillowGame.WillowAIPawn:Died", Type.POST)
@@ -478,6 +635,69 @@ def on_died_generico(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction
         log(f"ERROR jefe (genérico): {e!r}")
 
 
+GUION = ("finalboss", "bunkerboss", "bnk3r", "bnk_3r")
+
+
+def _vida(p: UObject) -> float | None:
+    """Vida actual del enemigo. En BL2 el campo Health no existe en WillowAIPawn: se usa GetHealth()."""
+    for f in ("GetHealth", "GetCurrentHealth"):
+        try:
+            return float(getattr(p, f)())
+        except Exception:
+            pass
+    try:
+        return float(p.Health)
+    except Exception:
+        return None
+
+
+def _vida_max(p: UObject) -> float | None:
+    for f in ("GetMaxHealth", "GetHealthMax"):
+        try:
+            return float(getattr(p, f)())
+        except Exception:
+            pass
+    return None
+
+
+def _muerto(p: UObject) -> bool:
+    v = _vida(p)
+    if v is not None and v <= 0:
+        return True
+    # Los jefes por guion (BNK-3R) pueden quedar con un mínimo de vida mientras corre su animación de muerte.
+    m = _vida_max(p)
+    if v is not None and m and v <= m * 0.005:
+        return True
+    for f in ("IsDead",):
+        try:
+            if getattr(p, f)():
+                return True
+        except Exception:
+            pass
+    try:
+        return not p.IsAliveAndWell()
+    except Exception:
+        return False
+
+
+def _vigilar_jefes_guion() -> None:
+    """El BNK-3R no muere ni se destruye: su cuerpo queda en el mapa con vida 0 mientras el juego
+    suelta su botín de a poco. Cada segundo se buscan jefes por guion con vida 0 que no se hayan contado."""
+    for p in unrealsdk.find_all("WillowAIPawn", exact=False):
+        try:
+            if p.Name.startswith("Default__") or p._path_name() in _jefes_hechos:
+                continue
+            bal = _balance(p).lower()
+            if not any(k in bal for k in GUION) or "gun" in bal or "gyrocopter" in bal:
+                continue
+            if not _muerto(p):
+                continue
+            log(f"Jefe por guion muerto: {p._path_name()} vida={_vida(p)}")
+            _muerte(p)
+        except Exception as e:
+            log(f"ERROR vigilando jefes por guion: {e!r}")
+
+
 @hook("WillowGame.WillowAIPawn:Destroyed", Type.PRE)
 def on_destruido(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
     """Algunos jefes (el Guerrero) no pasan por Died: mueren por guion y luego se destruyen."""
@@ -485,7 +705,8 @@ def on_destruido(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) ->
         bal = _balance(obj).lower()
         if not bal or obj._path_name() in _jefes_hechos:
             return
-        muerto = getattr(obj, "Health", 1) <= 0 or "finalboss" in bal
+        # El Guerrero y el BNK-3R mueren con animación propia (por guion): al destruirse ya están muertos.
+        muerto = _muerto(obj) or any(k in bal for k in GUION)
         if muerto:
             _muerte(obj)
     except Exception as e:
@@ -498,67 +719,6 @@ def on_playdying(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) ->
         _muerte(obj)
     except Exception as e:
         log(f"ERROR jefe: {e!r}")
-
-
-# ---------------------------------------------------------------- cofres
-def _cofre_de(pickup: UObject, args: WrappedStruct) -> UObject | None:
-    for f in args._type._fields():
-        v = getattr(args, f.Name, None)
-        if isinstance(v, UObject) and "InteractiveObject" in v.Class.Name:
-            return v
-    base = getattr(pickup, "Base", None)
-    if base is not None and "InteractiveObject" in base.Class.Name:
-        return base
-    return None
-
-
-def _cofre_con_armas(obj: UObject) -> bool:
-    try:
-        ruta = obj.InteractiveObjectDefinition._path_name().lower()
-    except Exception:
-        return False
-    return ("chest" in ruta or "lootable" in ruta or "box" in ruta) and "weap" in ruta
-
-
-@hook("WillowGame.WillowInteractiveObject:UsedBy", Type.POST)
-def on_usar(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
-    try:
-        if not _cofre_con_armas(obj):
-            return
-        clave = obj._path_name()
-        if clave in _cofres_hechos:
-            return
-        _cofres_hechos.add(clave)
-        arma = _naranja_de(BOLSA_ARMAS, obj, _nivel_jugador())
-        if arma is not None:
-            _soltar(arma, obj, alto=60, hacia_jugador=80)
-            log(f"Cofre (al abrir) {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
-    except Exception as e:
-        log(f"ERROR cofre al abrir: {e!r}")
-
-
-@hook("WillowGame.WillowPickup:AttachPickupToWorldBody", Type.POST)
-def on_attach(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
-    if _estado["generando"]:
-        return
-    try:
-        inv = getattr(obj, "Inventory", None)
-        if inv is None or "Weapon" not in inv.Class.Name:
-            return
-        cofre = _cofre_de(obj, args)
-        if cofre is None:
-            return
-        clave = cofre._path_name()
-        if clave in _cofres_hechos:
-            return
-        _cofres_hechos.add(clave)
-        nivel = int(inv.ExpLevel) if getattr(inv, "ExpLevel", 0) else _nivel_jugador()
-        arma = _naranja_de(BOLSA_ARMAS, cofre, nivel)
-        if arma is not None:
-            _soltar(arma, cofre, alto=60, hacia_jugador=80)
-            log(f"Cofre {clave}: arma legendaria", consola=True)
-    except Exception as e:
-        log(f"ERROR cofre: {e!r}")
 
 
 # ---------------------------------------------------------------- experiencia de misiones
@@ -577,6 +737,8 @@ def on_exp(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> Any
     if _estado.get("dando_xp"):
         return None
     es_mision = _estado["mision"] > 0
+    if not (op_on_xp.value if es_mision else op_on_xp_general.value):
+        return None
     mult = op_xp.value if es_mision else op_xp_general.value
     if mult == 1:
         return None
@@ -602,7 +764,7 @@ def on_exp(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> Any
 @hook("WillowGame.WillowGameInfo:AwardCombatExperience", Type.PRE)
 def on_combate(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> Any:
     mult = op_xp_general.value
-    if _estado.get("dando_combate") or mult == 1:
+    if not op_on_xp_general.value or _estado.get("dando_combate") or mult == 1:
         return None
     try:
         campos = [(f.Name, f.Class.Name) for f in args._type._fields() if f.Name != "ReturnValue"]
@@ -642,5 +804,6 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.0.1")
-build_mod(options=[op_vel, op_salto, op_xp, op_xp_general, op_llaves, op_boton_llaves], on_disable=_al_desactivar)
+log("=== Lucky Player cargado 1.1.0")
+build_mod(options=[op_on_jefes, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
+                   op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves], on_disable=_al_desactivar)

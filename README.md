@@ -11,14 +11,15 @@
 A mod for **Borderlands 2** made with the [willow2 Python SDK](https://github.com/bl-sdk/willow2-mod-manager).
 
 ### Features
-- **Each boss drops its own legendary:** the legendary the game assigns to that boss (Black Queen → Nukem, Savage Lee → Unkempt Harold, The Warrior → Conference Call / Flakker / Volcano...). Bosses without one drop a random legendary. Always on top of the normal loot.
+- **Each boss drops ALL its own unique loot, guaranteed, in one kill:** weapons, shields, grenade mods, class mods and relics. The mod reads the boss's loot pools live from the game data, including scripted ones (Terramorphous → Pitchfork, Teeth, Hide, Breath and Blood of Terramorphous; BNK-3R → Bitch + Sham; Saturn → Hive, Invader, Fire Bee...). Bosses without their own loot drop a random legendary. Always on top of the normal loot. Compatible with mods that edit loot pools (e.g. UCP): whatever they add to a boss is dropped too.
 - **Optional bosses always spawn:** Black Queen, Savage Lee, Doc Mercy, McNally, Dukino's Mom, Madame Von Bartlesby, Geary, Spycho, Muscles, Sinkhole, Tumbaa, Bad Maw and Unmotivated Golem. Story characters are never touched.
-- **Legendary from weapon chests:** every chest that contains weapons drops one orange weapon on top of it.
 - **Speed multiplier:** 1x to 3x (default 2x).
 - **Jump multiplier:** 1x to 3x (default 3x).
 - **Mission XP multiplier:** 0.1x to 5x (default 5x).
 - **General XP multiplier:** everything except missions (kills, looting, etc.), 1x to 10x (default 1x).
 - **Golden keys:** a button that adds 1 to 100 golden keys to your profile.
+
+- **Every feature has its own On/Off switch.** When a feature is Off, the mod does not touch that part of the game at all (no conflicts with other mods).
 
 All options are in the **Mods** menu on the main menu (option names are in Spanish).
 
@@ -39,6 +40,12 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 - Uninstall: delete `LuckyPlayer.sdkmod`. The mod does not modify your save by itself, but anything you picked up stays in it.
 
 ### Changelog
+**1.1.0**
+- Bosses now drop **all** their unique loot (weapons, shields, grenades, class mods, relics) in a single kill, read from the game's loot pools, including raid bosses (Terramorphous) and scripted bosses (BNK-3R, The Warrior).
+- On/Off switch for every feature (boss loot, optional bosses, speed, jump, mission XP, general XP, golden keys). Off = the mod doesn't touch it.
+- Weapon chests no longer drop an extra legendary.
+- Fixed: BNK-3R and Terramorphous were not detected; Terramorphous' tentacles no longer count as bosses.
+
 **1.0.1**
 - Boss legendaries now drop right next to the player (they could land behind rocks or off a ledge).
 - Optional bosses: their spawn is re-enabled if the map turns it off, and quitting to the main menu and loading the same map now resets them (farming works every time).
@@ -52,14 +59,15 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 Mod para **Borderlands 2** hecho con el [SDK de Python willow2](https://github.com/bl-sdk/willow2-mod-manager).
 
 ### Qué hace
-- **Cada jefe suelta su propia legendaria:** la que el juego le asigna (Viuda Negra → Nukem, Savage Lee → Unkempt Harold, el Guerrero → Conference Call / Flakker / Volcano...). Los jefes que no tienen una sueltan una legendaria al azar. Siempre además de su botín normal.
+- **Cada jefe suelta TODO su botín único, asegurado y de una vez:** armas, escudos, granadas, class mods y reliquias. El mod lee en vivo las bolsas de botín del juego, también las de guion (Terramorphous → Pitchfork, Teeth, Hide, Breath y Blood of Terramorphous; BNK-3R → Bitch + Sham; Saturn → Hive, Invader, Fire Bee...). Los jefes sin botín propio sueltan una legendaria al azar. Siempre además de su botín normal. Compatible con mods que editan el botín (p. ej. UCP).
 - **Los jefes opcionales aparecen siempre:** Viuda Negra, Savage Lee, Doc Mercy, McNally, la mamá de Dukino, Madame Von Bartlesby, Geary, Spycho, Muscles, Sinkhole, Tumbaa, Bad Maw y Unmotivated Golem. Nunca toca a personajes de la historia.
-- **Legendaria en cofres con armas:** cada cofre que trae armas suelta un arma naranja encima.
 - **Multiplicador de velocidad:** de 1x a 3x (viene en 2x).
 - **Multiplicador de salto:** de 1x a 3x (viene en 3x).
 - **Experiencia recibida por misión:** de 0,1x a 5x (viene en 5x).
 - **Multiplicador de experiencia en general:** todo menos misiones (matar, saquear, etc.), de 1x a 10x (viene en 1x).
 - **Llaves doradas:** un botón que añade de 1 a 100 llaves doradas a tu perfil.
+
+- **Cada función tiene su propio interruptor On/Off.** Apagada, el mod no toca esa parte del juego (sin conflictos con otros mods).
 
 Todo se ajusta desde **Mods** en el menú principal del juego.
 
@@ -80,6 +88,12 @@ Si los clics del mouse dejan de funcionar en los menús, pon el modo de pantalla
 - Desinstalar: borra `LuckyPlayer.sdkmod`. El mod no modifica tu partida por sí mismo, pero lo que recojas se queda en ella.
 
 ### Cambios
+**1.1.0**
+- Los jefes sueltan **todo** su botín único (armas, escudos, granadas, class mods, reliquias) de una vez, leído de las bolsas del juego, incluidos los jefes de raid (Terramorphous) y los de guion (BNK-3R, el Guerrero).
+- Interruptor On/Off para cada función (botín de jefes, jefes opcionales, velocidad, salto, XP de misiones, XP general, llaves doradas). Apagado = el mod no lo toca.
+- Los cofres de armas ya no sueltan una legendaria extra.
+- Arreglado: el BNK-3R y Terramorphous no se detectaban; los tentáculos de Terramorphous ya no cuentan como jefes.
+
 **1.0.1**
 - La legendaria de los jefes ahora cae junto al jugador (podía quedar detrás de rocas o caer por un borde).
 - Jefes opcionales: se reactiva su aparición si el mapa la apaga, y salir al menú y volver al mismo mapa los reinicia (farmear funciona siempre).
