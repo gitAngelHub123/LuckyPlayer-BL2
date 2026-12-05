@@ -10,5 +10,7 @@ Borderlands 2 mod (willow2 Python SDK).
 - XP from missions multiplier (0.1x-5x, default 5x).
 - General XP multiplier for everything else: kills, etc. (1x-10x, default 1x).
 - Button to add golden keys (1-100).
+- Optional extra boss legendaries from generic pools (Off by default).
+- "Destrabarse" button: get unstuck, back to the last New-U station.
 
 MIT License (c) 2026 Angel

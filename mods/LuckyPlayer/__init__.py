@@ -21,6 +21,9 @@ BOLSA_ARMAS = "GD_Itempools.WeaponPools.Pool_Weapons_All_06_Legendary"
 
 op_on_jefes = BoolOption("Jefes: soltar su botín único", True,
                          description="Cada jefe suelta todo su botín propio asegurado (o una legendaria al azar si no tiene).")
+op_on_extra = BoolOption("Jefes: legendarias extra", False,
+                         description="Además de su botín propio, cada jefe suelta hasta 3 legendarias de sus bolsas "
+                                     "generales (class mod, escudo, granada). Apagado = solo su botín propio.")
 op_on_raros = BoolOption("Jefes opcionales: aparecer siempre", True,
                          description="La Viuda Negra, Savage Lee, Doc Mercy, McNally... aparecen siempre.")
 op_on_vel = BoolOption("Activar velocidad", True, description="Apagado: el mod no toca la velocidad.")
@@ -92,6 +95,93 @@ def _dar_llaves(_b: Any = None) -> None:
 
 op_boton_llaves = ButtonOption("Añadir llaves doradas", on_press=_dar_llaves,
                                description="Añade la cantidad elegida arriba.")
+
+
+# ---------------------------------------------------------------- destrabarse
+# Estaciones New-U (donde reapareces). El juego activa la que pasas cerca; el mod recuerda la última.
+def _estaciones() -> list[UObject]:
+    vistas: dict[str, UObject] = {}
+    for clase in ("ResurrectionStation", "WillowResurrectionStation"):
+        try:
+            for o in unrealsdk.find_all(clase, exact=False):
+                ruta = o._path_name()
+                if "Default__" not in ruta:
+                    vistas[ruta] = o
+        except Exception:
+            pass
+    if not vistas:  # plan B: objetos interactivos con "resurrect"/"newu" en el nombre
+        try:
+            for o in unrealsdk.find_all("WillowInteractiveObject", exact=False):
+                ruta = o._path_name()
+                d = str(getattr(o, "InteractiveObjectDefinition", "")).lower()
+                if "Default__" not in ruta and any(k in (ruta.lower() + d) for k in ("resurrect", "newu", "new_u")):
+                    vistas[ruta] = o
+        except Exception:
+            pass
+    return list(vistas.values())
+
+
+def _dist2(a: Any, b: Any) -> float:
+    return (a.X - b.X) ** 2 + (a.Y - b.Y) ** 2 + (a.Z - b.Z) ** 2
+
+
+def _recordar_estacion(pawn: UObject) -> None:
+    """Cada segundo: si el jugador está cerca (~12 m) de una New-U, esa pasa a ser la última."""
+    if _estado.get("estaciones") is None:
+        _estado["estaciones"] = _estaciones()
+        log(f"Estaciones New-U en el mapa: {len(_estado['estaciones'])}")
+    for o in _estado["estaciones"]:
+        try:
+            if _dist2(o.Location, pawn.Location) < 1200 ** 2:
+                if _estado.get("ultima_estacion") is not o:
+                    _estado["ultima_estacion"] = o
+                    log(f"Última New-U: {o._path_name()}")
+                return
+        except Exception:
+            pass
+
+
+def _destrabar(_b: Any = None) -> None:
+    pawn = _pawn_jugador()
+    if pawn is None:
+        return
+    try:
+        destino = _estado.get("ultima_estacion")
+        if destino is None:  # aún no pasas por ninguna: la más cercana
+            est = _estado.get("estaciones") or _estaciones()
+            if est:
+                destino = min(est, key=lambda o: _dist2(o.Location, pawn.Location))
+        if destino is None:  # mapa sin New-U: el punto de inicio
+            destino = next((o for o in unrealsdk.find_all("PlayerStart", exact=False)
+                            if "Default__" not in o._path_name()), None)
+        if destino is None:
+            log("Destrabar: no encontré dónde llevarte", consola=True)
+            return
+        l = destino.Location
+        antes = (pawn.Location.X, pawn.Location.Y, pawn.Location.Z)
+        pawn.Velocity = unrealsdk.make_struct("Vector", X=0, Y=0, Z=0)
+        ok = False
+        # SetLocation falla (devuelve False) si el lugar choca con algo: se prueban varios puntos
+        # alrededor de la estación y, si ninguno sirve, se asigna la posición directo.
+        for dx, dy, dz in ((150, 0, 120), (-150, 0, 120), (0, 150, 120), (0, -150, 120), (0, 0, 250), (250, 250, 300)):
+            v = unrealsdk.make_struct("Vector", X=l.X + dx, Y=l.Y + dy, Z=l.Z + dz)
+            try:
+                ok = bool(pawn.SetLocation(v))
+            except Exception:
+                ok = False
+            if ok:
+                break
+        if not ok:
+            pawn.Location = unrealsdk.make_struct("Vector", X=l.X + 150, Y=l.Y, Z=l.Z + 250)
+        despues = (pawn.Location.X, pawn.Location.Y, pawn.Location.Z)
+        log(f"Destrabar: {destino._path_name()} en {(l.X, l.Y, l.Z)}; SetLocation={ok}; "
+            f"antes {antes} -> ahora {despues}", consola=True)
+    except Exception as e:
+        log(f"ERROR destrabar: {e!r}", consola=True)
+
+
+op_boton_destrabar = ButtonOption("Destrabarse", on_press=_destrabar,
+                                  description="Si quedas atascado, te lleva a la última estación New-U por la que pasaste.")
 
 _estado: dict[str, Any] = {"pawn": None, "mision": 0, "generando": False}
 _jefes_hechos: set[str] = set()
@@ -168,6 +258,8 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
             _estado["ult_guaridas"] = -99
             _estado["informadas"] = set()
             _estado["encendidas"] = set()
+            _estado["estaciones"] = None
+            _estado["ultima_estacion"] = None
             _jefes_hechos.clear()
             log(f"--- Mapa: {mapa}")
         ahora = obj.WorldInfo.TimeSeconds
@@ -175,6 +267,9 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
         if op_on_jefes.value and (ahora < _estado.get("ult_guion", -99) or ahora - _estado.get("ult_guion", -99) > 1):
             _estado["ult_guion"] = ahora
             _vigilar_jefes_guion()
+        if ahora < _estado.get("ult_newu", -99) or ahora - _estado.get("ult_newu", -99) > 1:
+            _estado["ult_newu"] = ahora
+            _recordar_estacion(pawn)
         if op_on_raros.value and (ahora < ult or ahora - ult > 3):  # el reloj vuelve a 0 al recargar
             _estado["ult_guaridas"] = ahora
             _activar_guaridas_raras()
@@ -509,7 +604,8 @@ def _buscar_unicos(bolsa: UObject, vistas: set[str], hallado: list, genericas: l
         r = clave.lower()
         # Sub-bolsas genéricas de rareza alta que el jefe tiene asignadas (class mod / escudo / granada
         # legendaria...): se saca una pieza de cada una. Las de armas al azar no, ya hay armas propias.
-        if any(k in r for k in ("legendary", "_06_", "_05_", "seraph", "pearl")) and "weap" not in r:
+        # "_05_" NO: en BL2 es morado (muy raro), no legendario.
+        if any(k in r for k in ("legendary", "_06_", "seraph", "pearl")) and "weap" not in r:
             genericas.append(bolsa)
         return
     for entrada in getattr(bolsa, "BalancedItems", []) or []:
@@ -542,11 +638,15 @@ def _fabricar_por_nombre(rutas: tuple, trozos: tuple, pawn: UObject, nivel: int)
         if bolsa is None:
             continue
         for _ in range(400):
+            elegido = None
             for it in _generar_una_vez(bolsa, pawn, nivel):
                 nombre = it.DefinitionData.BalanceDefinition._path_name().lower()
-                if any(t.lower() in nombre for t in trozos):
-                    return it
-                it.Destroy()
+                if elegido is None and any(t.lower() in nombre for t in trozos):
+                    elegido = it
+                else:
+                    it.Destroy()
+            if elegido is not None:
+                return elegido
     log(f"ERROR: no salió ninguna de {trozos} en {rutas}")
     return None
 
@@ -577,10 +677,14 @@ def _botin_fijo(pawn: UObject, nivel: int) -> list[UObject]:
 
 def _fabricar(bolsa: UObject, objetivo: UObject, pawn: UObject, nivel: int, intentos: int = 150) -> UObject | None:
     for _ in range(intentos):
+        hallado = None
         for it in _generar_una_vez(bolsa, pawn, nivel):
-            if it.DefinitionData.BalanceDefinition == objetivo:
-                return it
-            it.Destroy()
+            if hallado is None and it.DefinitionData.BalanceDefinition == objetivo:
+                hallado = it
+            else:
+                it.Destroy()  # también lo que sobra de la tanda (antes podía quedar suelto y duplicar)
+        if hallado is not None:
+            return hallado
     return None
 
 
@@ -605,12 +709,25 @@ def _botin_propio_del_jefe(pawn: UObject, nivel: int) -> list[UObject]:
                 botin.append(it)
             else:
                 log(f"ERROR: no pude fabricar {ruta}")
-        for g in genericas[:6]:
+        # Las bolsas genéricas (class mod/escudo/granada legendaria al azar) solo si el jefe NO tiene
+        # equipo propio: Henry soltaba su Cradle + legendarias y moradas de más.
+        # Bolsas generales (class mod/escudo/granada legendaria al azar): con equipo propio solo si el
+        # interruptor "legendarias extra" está encendido (Henry soltaba de más). Sin equipo propio, siempre.
+        if hechos and not op_on_extra.value:
+            log(f"Jefe con equipo propio: legendarias extra apagadas, ignoro {len(genericas)} bolsas genéricas")
+            genericas = []
+        for g in genericas[:3]:
             items = _generar_una_vez(g, pawn, nivel)
-            if items:
-                botin.append(items[0])
-                for extra in items[1:]:
-                    extra.Destroy()
+            elegido = None
+            for it in items:
+                ruta = it.DefinitionData.BalanceDefinition._path_name()
+                if elegido is None and ruta not in hechos:  # sin repetir lo que ya salió (Cradle doble)
+                    elegido = it
+                    hechos.add(ruta)
+                else:
+                    it.Destroy()
+            if elegido is not None:
+                botin.append(elegido)
     finally:
         _estado["generando"] = False
     if not botin:  # bolsas vacías o sin equipo: lista fija conocida (comunidad)
@@ -804,6 +921,7 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.1.0")
-build_mod(options=[op_on_jefes, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
-                   op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves], on_disable=_al_desactivar)
+log("=== Lucky Player cargado 1.1.1")
+build_mod(options=[op_on_jefes, op_on_extra, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
+                   op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
+                   op_boton_destrabar], on_disable=_al_desactivar)
