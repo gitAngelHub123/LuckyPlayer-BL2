@@ -19,11 +19,12 @@ A mod for **Borderlands 2** made with the [willow2 Python SDK](https://github.co
 - **General XP multiplier:** everything except missions (kills, looting, etc.), 1x to 10x (default 1x).
 - **Golden keys:** a button that adds 1 to 100 golden keys to your profile.
 - **Extra boss legendaries (optional, Off by default):** on top of its unique loot, each boss also drops up to 3 legendaries from its generic pools (class mod, shield, grenade).
+- **Extra loot in chests (On by default):** every chest with weapons also drops a legendary weapon. Turn it off for normal chests. Works in co-op.
 - **Get unstuck button:** if you get stuck, it takes you to the last New-U station you passed.
 
 - **Every feature has its own On/Off switch.** When a feature is Off, the mod does not touch that part of the game at all (no conflicts with other mods).
 
-All options are in the **Mods** menu on the main menu (option names are in Spanish).
+All options are in the **Mods** menu on the main menu (Spanish or English: set "Idioma / Language" at the top, then close and reopen the menu).
 
 ### Installation
 1. Install the [willow2 SDK for Borderlands 2](https://bl-sdk.github.io/willow2-mod-db/) (v3.8 or newer).
@@ -42,6 +43,10 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 - Uninstall: delete `LuckyPlayer.sdkmod`. The mod does not modify your save by itself, but anything you picked up stays in it.
 
 ### Changelog
+**1.2.0**
+- New "Extra loot in chests" switch: chest legendaries are back as an option (On by default).
+- Mod menu in English: new "Idioma / Language" option.
+
 **1.1.1**
 - Fixed: some bosses (e.g. Henry) dropped too much: extra legendaries, purple shields and grenades, and sometimes duplicates (The Cradle twice). Now each boss drops only its own unique loot, never the same item twice.
 - New switch **"Jefes: legendarias extra"** (Off by default): when On, bosses also drop up to 3 legendaries from their generic pools (class mod, shield, grenade), like before.
@@ -74,11 +79,12 @@ Mod para **Borderlands 2** hecho con el [SDK de Python willow2](https://github.c
 - **Multiplicador de experiencia en general:** todo menos misiones (matar, saquear, etc.), de 1x a 10x (viene en 1x).
 - **Llaves doradas:** un botón que añade de 1 a 100 llaves doradas a tu perfil.
 - **Legendarias extra de jefes (opcional, viene apagado):** además de su botín único, cada jefe suelta hasta 3 legendarias de sus bolsas generales (class mod, escudo, granada).
+- **Extra loot en cofres (viene encendido):** cada cofre con armas suelta además un arma legendaria. Apágalo para cofres normales. Funciona en cooperativo.
 - **Botón Destrabarse:** si quedas atascado, te lleva a la última estación New-U por la que pasaste.
 
 - **Cada función tiene su propio interruptor On/Off.** Apagada, el mod no toca esa parte del juego (sin conflictos con otros mods).
 
-Todo se ajusta desde **Mods** en el menú principal del juego.
+Todo se ajusta desde **Mods** en el menú principal del juego (en español o inglés: opción "Idioma / Language" arriba de todo; luego cierra y vuelve a abrir el menú).
 
 ### Instalación
 1. Instala el [SDK willow2 para Borderlands 2](https://bl-sdk.github.io/willow2-mod-db/) (v3.8 o superior).
@@ -97,6 +103,10 @@ Si los clics del mouse dejan de funcionar en los menús, pon el modo de pantalla
 - Desinstalar: borra `LuckyPlayer.sdkmod`. El mod no modifica tu partida por sí mismo, pero lo que recojas se queda en ella.
 
 ### Cambios
+**1.2.0**
+- Nuevo interruptor "Extra loot en cofres": vuelven las legendarias de cofres como opción (viene encendido).
+- Menú del mod en inglés: nueva opción "Idioma / Language".
+
 **1.1.1**
 - Arreglado: algunos jefes (p. ej. Henry) soltaban de más: legendarias extra, escudos y granadas moradas, y a veces repetidos (dos Cradle). Ahora cada jefe suelta solo su botín único, sin repetir objetos.
 - Interruptor nuevo **"Jefes: legendarias extra"** (viene apagado): encendido, los jefes también sueltan hasta 3 legendarias de sus bolsas generales (class mod, escudo, granada), como antes.

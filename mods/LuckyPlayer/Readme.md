@@ -11,6 +11,8 @@ Borderlands 2 mod (willow2 Python SDK).
 - General XP multiplier for everything else: kills, etc. (1x-10x, default 1x).
 - Button to add golden keys (1-100).
 - Optional extra boss legendaries from generic pools (Off by default).
-- "Destrabarse" button: get unstuck, back to the last New-U station.
+- "Extra loot in chests" switch: every chest with weapons drops a legendary (On by default, turn it off for normal chests).
+- Menu in Spanish or English: "Idioma / Language" option at the top (close and reopen the menu after changing it).
+- "Get unstuck" button: get unstuck, back to the last New-U station.
 
 MIT License (c) 2026 Angel

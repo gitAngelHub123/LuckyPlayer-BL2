@@ -6,12 +6,14 @@
 # - Jefes opcionales (Viuda Negra, Savage Lee, Doc Mercy...) aparecen siempre.
 # - Experiencia de misiones y general multiplicada (ajustable).
 # - Botón para añadir llaves doradas.
+# - Opcional: cada cofre con armas suelta una legendaria (interruptor "Extra loot en cofres").
+# - Menú en español o inglés (opción Idioma / Language).
 # MIT License (c) 2026 Angel - ver LICENSE
 from pathlib import Path
 from typing import Any
 
 import unrealsdk
-from mods_base import build_mod, BoolOption, ButtonOption, hook, SliderOption
+from mods_base import build_mod, BoolOption, ButtonOption, hook, SliderOption, SpinnerOption
 from unrealsdk.hooks import Block, Type
 from unrealsdk.unreal import BoundFunction, UObject, WrappedStruct
 
@@ -24,6 +26,8 @@ op_on_jefes = BoolOption("Jefes: soltar su botín único", True,
 op_on_extra = BoolOption("Jefes: legendarias extra", False,
                          description="Además de su botín propio, cada jefe suelta hasta 3 legendarias de sus bolsas "
                                      "generales (class mod, escudo, granada). Apagado = solo su botín propio.")
+op_on_cofres = BoolOption("Extra loot en cofres", True,
+                          description="Cada cofre con armas suelta además un arma legendaria. Apagado = cofres normales.")
 op_on_raros = BoolOption("Jefes opcionales: aparecer siempre", True,
                          description="La Viuda Negra, Savage Lee, Doc Mercy, McNally... aparecen siempre.")
 op_on_vel = BoolOption("Activar velocidad", True, description="Apagado: el mod no toca la velocidad.")
@@ -261,6 +265,7 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
             _estado["estaciones"] = None
             _estado["ultima_estacion"] = None
             _jefes_hechos.clear()
+            _cofres_hechos.clear()
             log(f"--- Mapa: {mapa}")
         ahora = obj.WorldInfo.TimeSeconds
         ult = _estado.get("ult_guaridas", -99)
@@ -839,6 +844,73 @@ def on_playdying(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) ->
 
 
 # ---------------------------------------------------------------- experiencia de misiones
+
+# ---------------------------------------------------------------- cofres (interruptor "Extra loot en cofres")
+_cofres_hechos: set[str] = set()
+
+
+def _cofre_de(pickup: UObject, args: WrappedStruct) -> UObject | None:
+    for f in args._type._fields():
+        v = getattr(args, f.Name, None)
+        if isinstance(v, UObject) and "InteractiveObject" in v.Class.Name:
+            return v
+    base = getattr(pickup, "Base", None)
+    if base is not None and "InteractiveObject" in base.Class.Name:
+        return base
+    return None
+
+
+def _cofre_con_armas(obj: UObject) -> bool:
+    try:
+        ruta = obj.InteractiveObjectDefinition._path_name().lower()
+    except Exception:
+        return False
+    return ("chest" in ruta or "lootable" in ruta or "box" in ruta) and "weap" in ruta
+
+
+@hook("WillowGame.WillowInteractiveObject:UsedBy", Type.POST)
+def on_usar_cofre(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    if not op_on_cofres.value:
+        return
+    try:
+        if not _cofre_con_armas(obj):
+            return
+        clave = obj._path_name()
+        if clave in _cofres_hechos:
+            return
+        _cofres_hechos.add(clave)
+        arma = _naranja_de(BOLSA_ARMAS, obj, _nivel_jugador())
+        if arma is not None:
+            _soltar(arma, obj, alto=60, hacia_jugador=80)
+            log(f"Cofre (al abrir) {clave}: {arma.DefinitionData.BalanceDefinition}", consola=True)
+    except Exception as e:
+        log(f"ERROR cofre al abrir: {e!r}")
+
+
+@hook("WillowGame.WillowPickup:AttachPickupToWorldBody", Type.POST)
+def on_attach_cofre(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
+    if not op_on_cofres.value or _estado["generando"]:
+        return
+    try:
+        inv = getattr(obj, "Inventory", None)
+        if inv is None or "Weapon" not in inv.Class.Name:
+            return
+        cofre = _cofre_de(obj, args)
+        if cofre is None:
+            return
+        clave = cofre._path_name()
+        if clave in _cofres_hechos:
+            return
+        _cofres_hechos.add(clave)
+        nivel = int(inv.ExpLevel) if getattr(inv, "ExpLevel", 0) else _nivel_jugador()
+        arma = _naranja_de(BOLSA_ARMAS, cofre, nivel)
+        if arma is not None:
+            _soltar(arma, cofre, alto=60, hacia_jugador=80)
+            log(f"Cofre {clave}: arma legendaria", consola=True)
+    except Exception as e:
+        log(f"ERROR cofre: {e!r}")
+
+
 @hook("WillowGame.WillowPlayerController:ConditionalGrantRewardsAndCompleteMission", Type.PRE)
 def on_mision_pre(_o: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None:
     _estado["mision"] += 1
@@ -916,12 +988,54 @@ def _al_desactivar() -> None:
     _mov.clear()
 
 
+# ---------------------------------------------------------------- idioma del menú
+INGLES = [
+    (op_on_jefes, ("Bosses: drop their unique loot",
+                  "Every boss drops all its own loot guaranteed (or a random legendary if it has none).")),
+    (op_on_extra, ("Bosses: extra legendaries",
+                  "Besides its own loot, every boss drops up to 3 legendaries from its general pools "
+                  "(class mod, shield, grenade). Off = only its own loot.")),
+    (op_on_cofres, ("Extra loot in chests",
+                   "Every chest with weapons also drops a legendary weapon. Off = normal chests.")),
+    (op_on_raros, ("Optional bosses: always spawn",
+                  "Black Queen, Savage Lee, Doc Mercy, McNally... always spawn.")),
+    (op_on_vel, ("Enable speed", "Off: the mod doesn't touch your speed.")),
+    (op_vel, ("Speed multiplier", "")),
+    (op_on_salto, ("Enable jump", "Off: the mod doesn't touch your jump.")),
+    (op_salto, ("Jump multiplier", "")),
+    (op_on_xp, ("Enable mission XP", "Off: the mod doesn't touch mission XP.")),
+    (op_xp, ("XP per mission", "Multiplies the XP given by each completed mission.")),
+    (op_on_xp_general, ("Enable general XP", "Off: the mod doesn't touch the rest of the XP.")),
+    (op_xp_general, ("General XP multiplier", "XP from everything that isn't a mission: kills, chests, challenges...")),
+    (op_on_llaves, ("Enable golden keys", "Off: the golden keys button does nothing.")),
+    (op_llaves, ("Golden keys to add", "How many golden keys the button below gives.")),
+    (op_boton_llaves, ("Add golden keys", "Adds the amount chosen above.")),
+    (op_boton_destrabar, ("Get unstuck", "If you get stuck, takes you to the last New-U station you passed.")),
+]
+ESPANOL = [(o, (o.display_name, o.description)) for o, _ in INGLES]
+
+
+def _aplicar_idioma(_op: Any, valor: str) -> None:
+    tabla = INGLES if valor == "English" else ESPANOL
+    for o, (nombre, desc) in tabla:
+        o.display_name = nombre
+        o.description_title = nombre
+        o.description = desc
+
+
+op_idioma = SpinnerOption("Idioma / Language", "Español", ["Español", "English"], wrap_enabled=True,
+                          description="Idioma del menú del mod / Mod menu language. "
+                                      "Cierra y vuelve a abrir el menú / Close and reopen the menu.",
+                          on_change_anytime=_aplicar_idioma)
+
+
 try:
     if REGISTRO.exists() and REGISTRO.stat().st_size > 2_000_000:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.1.1")
-build_mod(options=[op_on_jefes, op_on_extra, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
+log("=== Lucky Player cargado 1.2.0")
+build_mod(options=[op_idioma, op_on_jefes, op_on_extra, op_on_cofres, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
                    op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
                    op_boton_destrabar], on_disable=_al_desactivar)
+_aplicar_idioma(op_idioma, op_idioma.value)
