@@ -415,7 +415,18 @@ JEFES = ("knuckledragger", "boombewm", "boom_bewm", "captainflynt", "flynt", "bo
          "mobley", "gettle", "laney", "foreman", "assassin", "saturn", "terramorphous", "thresher",
          "leviathan", "thresherraid", "hyperius", "vermivorous", "pyropete", "pyro_pete", "voracidous", "dexiduous",
          "piston", "haderax", "dragon", "sorcerer", "handsomesorcerer", "blackqueen", "blue",
-         "loot_midget", "rakkman", "chubby", "spycho", "mutant", "scorch", "creeperbadass")
+         "loot_midget", "rakkman", "chubby", "spycho", "mutant", "scorch", "creeperbadass",
+         # (2026-12-07) escapados hallados con la auditoría de los 539 paquetes (nombres reales del juego):
+         "pawnbalanceboom",            # Boom (PawnBalance_Boom) y Bewm (PawnBalance_BoomBoom)
+         "pawnbalancesheriff",         # Sheriff de Lynchwood (Law)
+         "bugmorphraid",               # Vermivorous
+         "bugmorphultimatebadass",     # Varkid Ultimate Badass
+         "truckasaurus",               # Truckasaurus (DLC Torgue)
+         "motormama",                  # Motor Mama (DLC Torgue)
+         "nobeard", "bigsleep",        # No-Beard y Big Sleep (DLC Scarlett)
+         "golemgold", "greedtooth",    # Golem de oro y Greedtooth (DLC Tina)
+         "drifterraid", "driftername", # Drifters con nombre (DLC Hammerlock)
+         "sagesm")                     # criaturas de misiones secundarias del DLC Hammerlock
 
 
 def _balance(pawn: UObject) -> str:
@@ -1034,7 +1045,7 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.2.0")
+log("=== Lucky Player cargado 1.2.1")
 build_mod(options=[op_idioma, op_on_jefes, op_on_extra, op_on_cofres, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
                    op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
                    op_boton_destrabar], on_disable=_al_desactivar)
