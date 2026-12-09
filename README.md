@@ -43,6 +43,9 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 - Uninstall: delete `LuckyPlayer.sdkmod`. The mod does not modify your save by itself, but anything you picked up stays in it.
 
 ### Changelog
+**1.2.2**
+- OP levels: boss legendaries now drop at the boss level (on OP 10 they drop as 80+10 instead of 80). Chest legendaries also add your OP level.
+
 **1.2.1**
 - Fixed: some bosses were not detected and dropped nothing: Boom and Bewm, the Sheriff of Lynchwood, Vermivorous, the Ultimate Badass Varkid, Truckasaurus, Motor Mama, No-Beard, Big Sleep, the Gold Golem, Greedtooth, the named Drifters and the Hammerlock DLC mission creatures. Found by checking every enemy in all 539 map packages of the game and DLCs.
 
@@ -106,6 +109,9 @@ Si los clics del mouse dejan de funcionar en los menús, pon el modo de pantalla
 - Desinstalar: borra `LuckyPlayer.sdkmod`. El mod no modifica tu partida por sí mismo, pero lo que recojas se queda en ella.
 
 ### Cambios
+**1.2.2**
+- Niveles OP: las legendarias de los jefes ahora salen al nivel del jefe (en OP 10 salen como 80+10 en vez de 80). Las legendarias de cofres también suman tu nivel OP.
+
 **1.2.1**
 - Arreglado: algunos jefes no se detectaban y no soltaban nada: Boom y Bewm, el Sheriff de Lynchwood, Vermivorous, el Varkid Ultimate Badass, Truckasaurus, Motor Mama, No-Beard, Big Sleep, el Golem de oro, Greedtooth, los Drifters con nombre y las criaturas de misiones del DLC de Hammerlock. Hallados revisando todos los enemigos de los 539 paquetes de mapas del juego y los DLC.
 

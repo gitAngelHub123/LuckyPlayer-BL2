@@ -339,11 +339,50 @@ def _activar_guaridas_raras() -> None:
 
 
 # ---------------------------------------------------------------- botín
+_op_avisado: list[int] = []
+
+
+def _nivel_op(pc: UObject) -> int:
+    """Nivel Overpower (OP) activo; 0 si no hay o no se puede leer."""
+    fuentes = [pc, getattr(pc, "PlayerReplicationInfo", None)]
+    try:
+        wi = unrealsdk.find_all("WorldInfo", exact=False)
+        for w in wi:
+            fuentes += [getattr(w, "GRI", None), getattr(w, "Game", None)]
+            break
+    except Exception:
+        pass
+    for f in fuentes:
+        if f is None:
+            continue
+        for metodo in ("GetCurrentOverpowerLevel", "GetOverpowerLevel"):
+            try:
+                v = int(getattr(f, metodo)())
+                if 0 <= v <= 20:
+                    return v
+            except Exception:
+                pass
+        for campo in ("CurrentOverpowerLevel", "OverpowerLevel", "ActiveOverpowerLevel"):
+            try:
+                v = int(getattr(f, campo))
+                if 0 <= v <= 20:
+                    return v
+            except Exception:
+                pass
+    return 0
+
+
 def _nivel_jugador(defecto: int = 1) -> int:
+    """Nivel del jugador + nivel OP (en OP 10 el botín sale de nivel 90)."""
     try:
         for pc in unrealsdk.find_all("WillowPlayerController", exact=False):
             if pc.Pawn is not None:
-                return int(pc.Pawn.GetExpLevel())
+                base = int(pc.Pawn.GetExpLevel())
+                op = _nivel_op(pc) if base >= 80 else 0
+                if op and op not in _op_avisado:
+                    _op_avisado.append(op)
+                    log(f"Nivel OP detectado: {op} -> botín nivel {base + op}")
+                return base + op
     except Exception:
         pass
     return defecto
@@ -486,7 +525,12 @@ def _muerte(pawn: UObject) -> None:
     log(f"Jefe detectado: {clave} ({_balance(pawn)})")
     if len(_jefes_hechos) > 500:
         _jefes_hechos.clear()
-    nivel = _nivel_jugador(int(pawn.GetExpLevel()))
+    # El jefe ya tiene el nivel OP (80 + OP): usar el mayor por si no se pudo leer el OP.
+    try:
+        nivel_jefe = int(pawn.GetExpLevel())
+    except Exception:
+        nivel_jefe = 1
+    nivel = max(_nivel_jugador(nivel_jefe), nivel_jefe)
     botin = _botin_propio_del_jefe(pawn, nivel)
     if not botin:
         # Todo jefe suelta algo: si no tiene botín único propio (o no se pudo fabricar), una legendaria al azar.
@@ -1045,7 +1089,7 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.2.1")
+log("=== Lucky Player cargado 1.2.2")
 build_mod(options=[op_idioma, op_on_jefes, op_on_extra, op_on_cofres, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
                    op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
                    op_boton_destrabar], on_disable=_al_desactivar)
