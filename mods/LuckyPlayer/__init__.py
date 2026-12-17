@@ -9,13 +9,14 @@
 # - Opcional: cada cofre con armas suelta una legendaria (interruptor "Extra loot en cofres").
 # - Menú en español o inglés (opción Idioma / Language).
 # MIT License (c) 2026 Angel - ver LICENSE
+import time
 from pathlib import Path
 from typing import Any
 
 import unrealsdk
 from mods_base import build_mod, BoolOption, ButtonOption, hook, SliderOption, SpinnerOption
 from unrealsdk.hooks import Block, Type
-from unrealsdk.unreal import BoundFunction, UObject, WrappedStruct
+from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
 
 REGISTRO = Path(__file__).parent / "registro.txt"
 CALIDAD = 1
@@ -129,16 +130,25 @@ def _dist2(a: Any, b: Any) -> float:
     return (a.X - b.X) ** 2 + (a.Y - b.Y) ** 2 + (a.Z - b.Z) ** 2
 
 
+def _viva(clave: str) -> UObject | None:
+    """Objeto guardado en _estado con referencia débil; None si el juego ya lo borró."""
+    debil = _estado.get(clave)
+    return debil() if debil is not None else None
+
+
 def _recordar_estacion(pawn: UObject) -> None:
     """Cada segundo: si el jugador está cerca (~12 m) de una New-U, esa pasa a ser la última."""
     if _estado.get("estaciones") is None:
-        _estado["estaciones"] = _estaciones()
+        _estado["estaciones"] = [WeakPointer(o) for o in _estaciones()]
         log(f"Estaciones New-U en el mapa: {len(_estado['estaciones'])}")
-    for o in _estado["estaciones"]:
+    for debil in _estado["estaciones"]:
+        o = debil()
+        if o is None:  # su parte del mapa se descargó
+            continue
         try:
             if _dist2(o.Location, pawn.Location) < 1200 ** 2:
-                if _estado.get("ultima_estacion") is not o:
-                    _estado["ultima_estacion"] = o
+                if _viva("ultima_estacion") != o:
+                    _estado["ultima_estacion"] = debil
                     log(f"Última New-U: {o._path_name()}")
                 return
         except Exception:
@@ -150,9 +160,9 @@ def _destrabar(_b: Any = None) -> None:
     if pawn is None:
         return
     try:
-        destino = _estado.get("ultima_estacion")
+        destino = _viva("ultima_estacion")
         if destino is None:  # aún no pasas por ninguna: la más cercana
-            est = _estado.get("estaciones") or _estaciones()
+            est = _estaciones()
             if est:
                 destino = min(est, key=lambda o: _dist2(o.Location, pawn.Location))
         if destino is None:  # mapa sin New-U: el punto de inicio
@@ -189,6 +199,9 @@ op_boton_destrabar = ButtonOption("Destrabarse", on_press=_destrabar,
 
 _estado: dict[str, Any] = {"pawn": None, "mision": 0, "generando": False}
 _jefes_hechos: set[str] = set()
+_vistos_vivos: set[str] = set()  # jefes por guion que ya se vieron con vida en esta visita
+DE_PASO = {"fakeentry", "fakeentry_p", "entry", "loader", "menumap", "none", ""}
+ESPERA = 5.0  # segundos en el mapa antes de buscar jefes, guaridas o estaciones
 
 
 def log(msg: str, consola: bool = False) -> None:
@@ -252,13 +265,18 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
     if pawn is None:
         return
     try:
-        mapa = obj.WorldInfo.GetMapName(True)
+        mapa = str(obj.WorldInfo.GetMapName(True))
+        if mapa.lower() in DE_PASO:  # pantalla de carga: el juego está creando y borrando objetos
+            _estado.update(mapa=None, mundo=None, estaciones=None, ultima_estacion=None, pawn=None)
+            return
         # Al salir al menú y volver al MISMO mapa el nombre no cambia, pero el mundo es otro:
         # se compara también el objeto WorldInfo para reiniciar el estado.
         mundo = obj.WorldInfo
-        if mapa != _estado.get("mapa") or mundo != _estado.get("mundo"):
+        if mapa != _estado.get("mapa") or mundo != _viva("mundo"):
             _estado["mapa"] = mapa
-            _estado["mundo"] = mundo
+            _estado["mundo"] = WeakPointer(mundo)
+            _estado["desde"] = time.monotonic()
+            _vistos_vivos.clear()
             _estado["ult_guaridas"] = -99
             _estado["informadas"] = set()
             _estado["encendidas"] = set()
@@ -267,15 +285,16 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
             _jefes_hechos.clear()
             _cofres_hechos.clear()
             log(f"--- Mapa: {mapa}")
+        listo = time.monotonic() - _estado["desde"] >= ESPERA  # dejar que el mapa termine de aparecer
         ahora = obj.WorldInfo.TimeSeconds
         ult = _estado.get("ult_guaridas", -99)
-        if op_on_jefes.value and (ahora < _estado.get("ult_guion", -99) or ahora - _estado.get("ult_guion", -99) > 1):
+        if listo and op_on_jefes.value and (ahora < _estado.get("ult_guion", -99) or ahora - _estado.get("ult_guion", -99) > 1):
             _estado["ult_guion"] = ahora
             _vigilar_jefes_guion()
-        if ahora < _estado.get("ult_newu", -99) or ahora - _estado.get("ult_newu", -99) > 1:
+        if listo and (ahora < _estado.get("ult_newu", -99) or ahora - _estado.get("ult_newu", -99) > 1):
             _estado["ult_newu"] = ahora
             _recordar_estacion(pawn)
-        if op_on_raros.value and (ahora < ult or ahora - ult > 3):  # el reloj vuelve a 0 al recargar
+        if listo and op_on_raros.value and (ahora < ult or ahora - ult > 3):  # el reloj vuelve a 0 al recargar
             _estado["ult_guaridas"] = ahora
             _activar_guaridas_raras()
     except Exception as e:
@@ -284,10 +303,10 @@ def on_tick(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) -> None
     if "Vehicle" in pawn.Class.Name:
         return
     try:
-        if pawn is not _estado["pawn"]:
+        if pawn != _viva("pawn"):
             if len(_mov) > 50:
                 _mov.clear()
-            _estado["pawn"] = pawn
+            _estado["pawn"] = WeakPointer(pawn)
         # Apagado = no se toca: se devuelve una vez el valor natural y después nada.
         for prop, on, mult in (("GroundSpeed", op_on_vel.value, op_vel.value),
                                ("JumpZ", op_on_salto.value, op_salto.value)):
@@ -815,6 +834,11 @@ def on_died_generico(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction
 GUION = ("finalboss", "bunkerboss", "bnk3r", "bnk_3r")
 
 
+# Se vigila cada segundo SOLO el BNK-3R (su cuerpo nunca se destruye). El Guerrero NO: se detecta al
+# destruirse (on_destruido) y consultarle la vida al entrar a su guarida puede cerrar el juego.
+VIGILAR = ("bunkerboss", "bnk3r", "bnk_3r")
+
+
 def _vida(p: UObject) -> float | None:
     """Vida actual del enemigo. En BL2 el campo Health no existe en WillowAIPawn: se usa GetHealth()."""
     for f in ("GetHealth", "GetCurrentHealth"):
@@ -865,7 +889,13 @@ def _vigilar_jefes_guion() -> None:
             if p.Name.startswith("Default__") or p._path_name() in _jefes_hechos:
                 continue
             bal = _balance(p).lower()
-            if not any(k in bal for k in GUION) or "gun" in bal or "gyrocopter" in bal:
+            if not any(k in bal for k in VIGILAR) or "gun" in bal or "gyrocopter" in bal:
+                continue
+            clave = p._path_name()
+            if clave not in _vistos_vivos:  # aún sin vida no es muerto: puede estar apareciendo
+                v, m = _vida(p), _vida_max(p)
+                if v and m and v > m * 0.05:
+                    _vistos_vivos.add(clave)
                 continue
             if not _muerto(p):
                 continue
@@ -883,7 +913,10 @@ def on_destruido(obj: UObject, _a: WrappedStruct, _r: Any, _f: BoundFunction) ->
         if not bal or obj._path_name() in _jefes_hechos:
             return
         # El Guerrero y el BNK-3R mueren con animación propia (por guion): al destruirse ya están muertos.
-        muerto = _muerto(obj) or any(k in bal for k in GUION)
+        # Primero se descarta a los que no son jefes: así no se consulta la vida de cada enemigo que se borra.
+        if not _es_jefe(obj):
+            return
+        muerto = any(k in bal for k in GUION) or _muerto(obj)
         if muerto:
             _muerte(obj)
     except Exception as e:
@@ -1036,7 +1069,7 @@ def on_combate(obj: UObject, args: WrappedStruct, _r: Any, _f: BoundFunction) ->
 
 
 def _al_desactivar() -> None:
-    p = _estado["pawn"]
+    p = _viva("pawn")
     if p is not None:
         _restaurar(p)
     _estado["pawn"] = None
@@ -1089,7 +1122,7 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.2.2")
+log("=== Lucky Player cargado 1.2.3")
 build_mod(options=[op_idioma, op_on_jefes, op_on_extra, op_on_cofres, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
                    op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
                    op_boton_destrabar], on_disable=_al_desactivar)
