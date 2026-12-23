@@ -474,6 +474,7 @@ JEFES = ("knuckledragger", "boombewm", "boom_bewm", "captainflynt", "flynt", "bo
          "leviathan", "thresherraid", "hyperius", "vermivorous", "pyropete", "pyro_pete", "voracidous", "dexiduous",
          "piston", "haderax", "dragon", "sorcerer", "handsomesorcerer", "blackqueen", "blue",
          "loot_midget", "rakkman", "chubby", "spycho", "mutant", "scorch", "creeperbadass",
+         "pawnbalanceboll",            # Boll (In Memoriam): la Fastball esta en Runnables.Pool_Boll
          # (2026-12-07) escapados hallados con la auditoría de los 539 paquetes (nombres reales del juego):
          "pawnbalanceboom",            # Boom (PawnBalance_Boom) y Bewm (PawnBalance_BoomBoom)
          "pawnbalancesheriff",         # Sheriff de Lynchwood (Law)
@@ -668,6 +669,8 @@ GENERICAS = ("weaponpools", "pool_weapons_all", "shieldpools", "grenademodpools"
 def _generica(ruta: str) -> bool:
     """Bolsas que valen para todo el juego (todas las armas, todas las legendarias...): no son botín propio."""
     r = ruta.lower()
+    if r.endswith(".pool_weapons_minecraft"):  # bolsa PROPIA del Creeper Cabronazo (Caustic Caverns)
+        return False
     # OJO: muchas bolsas propias de jefes viven en GD_Itempools.Runnables (no son genéricas).
     return any(g in r for g in GENERICAS)
 
@@ -1122,7 +1125,7 @@ try:
         REGISTRO.write_text("", encoding="utf-8")
 except Exception:
     pass
-log("=== Lucky Player cargado 1.2.3")
+log("=== Lucky Player cargado 1.2.4")
 build_mod(options=[op_idioma, op_on_jefes, op_on_extra, op_on_cofres, op_on_raros, op_on_vel, op_vel, op_on_salto, op_salto, op_on_xp, op_xp,
                    op_on_xp_general, op_xp_general, op_on_llaves, op_llaves, op_boton_llaves,
                    op_boton_destrabar], on_disable=_al_desactivar)

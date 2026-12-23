@@ -43,6 +43,10 @@ If mouse clicks stop working in menus, set the display mode to **borderless wind
 - Uninstall: delete `LuckyPlayer.sdkmod`. The mod does not modify your save by itself, but anything you picked up stays in it.
 
 ### Changelog
+**1.2.4**
+- Creeper Badass (Caustic Caverns) now drops its own loot.
+- Boll (In Memoriam) now counts as a boss and drops the Fastball.
+
 **1.2.3**
 - Possible fix for a fatal error when entering the Warrior's lair: the mod no longer checks the Warrior's health while he is loading in.
 - The mod waits until the map has loaded before looking for bosses, and does nothing during loading screens.
@@ -113,6 +117,10 @@ Si los clics del mouse dejan de funcionar en los menús, pon el modo de pantalla
 - Desinstalar: borra `LuckyPlayer.sdkmod`. El mod no modifica tu partida por sí mismo, pero lo que recojas se queda en ella.
 
 ### Cambios
+**1.2.4**
+- El Creeper Cabronazo (Caustic Caverns) ahora suelta su botín propio.
+- Boll (In Memoriam) ahora cuenta como jefe y suelta la Fastball.
+
 **1.2.3**
 - Posible arreglo de un error fatal al entrar a la guarida del Guerrero: el mod ya no consulta su vida mientras está apareciendo.
 - El mod espera a que cargue el mapa antes de buscar jefes y no hace nada en las pantallas de carga.
